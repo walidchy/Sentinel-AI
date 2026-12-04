@@ -4,7 +4,17 @@ from pathlib import Path
 from uuid import uuid4
 
 from dotenv import load_dotenv
-from sqlalchemy import JSON, Boolean, ForeignKey, Index, Integer, String, UniqueConstraint, create_engine, event
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    UniqueConstraint,
+    create_engine,
+    event,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -14,7 +24,9 @@ if len(SECRET) < 32 or SECRET.startswith("replace-with"):
     raise RuntimeError("Configure a random SECRET_KEY.")
 MAIN_URL = os.environ["DATABASE_URL"]
 DEMO_URL = os.environ.get("DEMO_DATABASE_URL", "")
-if DEMO_URL and (DEMO_URL == MAIN_URL or "demo" not in DEMO_URL.rsplit("/", 1)[-1].lower()):
+if DEMO_URL and (
+    DEMO_URL == MAIN_URL or "demo" not in DEMO_URL.rsplit("/", 1)[-1].lower()
+):
     raise RuntimeError("Demo data requires a dedicated database named for the demo.")
 
 
@@ -26,9 +38,11 @@ def engine(url):
         args.update(pool_size=4, max_overflow=2)
     result = create_engine(url, **args)
     if url.startswith("sqlite"):
+
         @event.listens_for(result, "connect")
         def foreign_keys(connection, _):
             connection.execute("PRAGMA foreign_keys=ON")
+
     return result
 
 
@@ -112,11 +126,15 @@ class Event(Identity, Base):
     auth_result: Mapped[str] = mapped_column(String(16))
     source: Mapped[str] = mapped_column(String(32))
     severity: Mapped[str] = mapped_column(String(16))
-    __table_args__ = (UniqueConstraint("app_id", "external_id"), Index("ix_event_time", "app_id", "timestamp"))
+    __table_args__ = (
+        UniqueConstraint("app_id", "external_id"),
+        Index("ix_event_time", "app_id", "timestamp"),
+    )
 
 
 class Record(Identity, Base):
     """Typed workflow documents, always addressed by workspace and kind."""
+
     __tablename__ = "workflow_records"
     workspace: Mapped[str] = mapped_column(ForeignKey("workspaces.id"))
     app_id: Mapped[str | None] = mapped_column(ForeignKey("applications.id"))
@@ -129,17 +147,29 @@ class Record(Identity, Base):
 
 class DatasetRows(Base):
     __tablename__ = "dataset_windows"
-    dataset: Mapped[str] = mapped_column(ForeignKey("workflow_records.id", ondelete="CASCADE"), primary_key=True)
+    dataset: Mapped[str] = mapped_column(
+        ForeignKey("workflow_records.id", ondelete="CASCADE"), primary_key=True
+    )
     rows: Mapped[list] = mapped_column(JSON)
 
 
 def fields(item, exclude=()):
-    return {col.name: getattr(item, col.name) for col in item.__table__.columns if col.name not in exclude}
+    return {
+        col.name: getattr(item, col.name)
+        for col in item.__table__.columns
+        if col.name not in exclude
+    }
 
 
 def record(db, workspace, kind, name, data=None, app_id=None, status="active"):
-    item = Record(workspace=workspace, app_id=app_id, kind=kind, name=name,
-                  status=status, data=data or {})
+    item = Record(
+        workspace=workspace,
+        app_id=app_id,
+        kind=kind,
+        name=name,
+        status=status,
+        data=data or {},
+    )
     db.add(item)
     db.flush()
     return item

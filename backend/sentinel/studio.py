@@ -1,0 +1,359 @@
+import csv
+import io
+import json
+import os
+import threading
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+import psutil
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import Field, ValidationError
+from sqlalchemy import select
+
+from . import artifacts, ml
+from .db import Application, DatasetRows, Event, Main, Record, fields, record
+from .schemas import DatasetForm, InputEvent, Training
+from .security import context
+from .monitoring import floor_time, normalized
+
+router = APIRouter(prefix="/api/v1")
+executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sentinel-training")
+slot = threading.BoundedSemaphore(1)
+MAX_EVENTS = max(200, min(100000, int(os.getenv("MAX_DATASET_EVENTS", "50000"))))
+
+
+def scoped(c, kind, ident, lock=False):
+    query = select(Record).where(
+        Record.workspace == c.ws.id, Record.kind == kind, Record.id == ident
+    )
+    item = c.db.scalar(query.with_for_update() if lock else query)
+    if item is None:
+        raise HTTPException(404, "Record not found.")
+    return item
+
+
+def application(c, ident, lock=False):
+    query = select(Application).where(
+        Application.id == ident, Application.workspace == c.ws.id
+    )
+    app = c.db.scalar(query.with_for_update() if lock else query)
+    if app is None:
+        raise HTTPException(404, "Application not found.")
+    return app
+
+
+def make_dataset(db, app, name, events, width, source, duplicates=0):
+    rows = ml.aggregate(events, width)
+    if not rows:
+        raise ValueError("No event windows available.")
+    matrix = np.asarray([[r[k] for k in ml.FEATURES] for r in rows])
+    desc = {
+        key: {
+            "min": float(col.min()),
+            "mean": float(col.mean()),
+            "max": float(col.max()),
+            "missing": int(np.isnan(col).sum()),
+        }
+        for key, col in zip(ml.FEATURES, matrix.T)
+    }
+    eligible = np.flatnonzero(np.std(matrix, axis=0) > 0)
+    correlations = {}
+    if len(eligible) > 1:
+        coefficients = np.corrcoef(matrix[:, eligible], rowvar=False)
+        correlations = {
+            f"{ml.FEATURES[a]} ? {ml.FEATURES[b]}": float(coefficients[i, j])
+            for i, a in enumerate(eligible)
+            for j, b in enumerate(eligible)
+            if i < j
+        }
+    counts = dict(Counter(r.get("label") or "unlabeled" for r in rows))
+    item = record(
+        db,
+        app.workspace,
+        "datasets",
+        name,
+        {
+            "source": source,
+            "pipeline": "application",
+            "version": 1,
+            "features": list(ml.FEATURES),
+            "window_seconds": width,
+            "windows": len(rows),
+            "events": len(events),
+            "duplicates": duplicates,
+            "classes": counts,
+            "summary": desc,
+            "correlations": correlations,
+            "training_eligible": len(rows) >= 4,
+            "preview": rows[:8],
+        },
+        app.id,
+        "ready",
+    )
+    db.add(DatasetRows(dataset=item.id, rows=rows))
+    return item
+
+
+@router.post("/applications/{ident}/datasets", status_code=201)
+def snapshot(ident: str, form: DatasetForm, c=Depends(context)):
+    c.require("owner", "analyst")
+    app = application(c, ident)
+    events = list(
+        reversed(
+            [
+                fields(e)
+                for e in c.db.scalars(
+                    select(Event)
+                    .where(Event.app_id == ident)
+                    .order_by(Event.timestamp.desc())
+                    .limit(MAX_EVENTS)
+                )
+            ]
+        )
+    )
+    if len(events) == MAX_EVENTS:
+        first = floor_time(events[0]["timestamp"], form.window_seconds)
+        events = [
+            e for e in events if floor_time(e["timestamp"], form.window_seconds) > first
+        ]
+    try:
+        ds = make_dataset(
+            c.db, app, form.name, events, form.window_seconds, "authorized application"
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    c.audit("Dataset snapshot created", ds.id)
+    c.db.commit()
+    return fields(ds)
+
+
+class ImportForm(DatasetForm):
+    format: str = Field(pattern="^(csv|json)$")
+    content: str = Field(max_length=3_000_000)
+    mapping: dict[str, str] = Field(default_factory=dict, max_length=20)
+
+
+def parse_import(form, app):
+    try:
+        raw = (
+            csv.DictReader(io.StringIO(form.content))
+            if form.format == "csv"
+            else json.loads(form.content)
+        )
+        if isinstance(raw, dict):
+            raw = raw["events"]
+        clean = []
+        seen = set()
+        duplicates = 0
+        for index, row in enumerate(raw):
+            if index >= MAX_EVENTS or not isinstance(row, dict):
+                raise ValueError()
+            row = {form.mapping.get(k, k): v for k, v in row.items()}
+            label = row.pop("label", None)
+            item = InputEvent.model_validate(row)
+            if item.event_id in seen:
+                duplicates += 1
+                continue
+            seen.add(item.event_id)
+            data = normalized(app, item)
+            if label:
+                if not isinstance(label, str) or label not in {
+                    "normal",
+                    "authentication anomaly",
+                    "resource abuse",
+                    "authorization anomaly",
+                    "other suspicious",
+                }:
+                    raise ValueError()
+                data["label"] = label
+            clean.append(data)
+        return clean, duplicates
+    except (ValueError, TypeError, KeyError, csv.Error, ValidationError) as exc:
+        raise HTTPException(
+            422,
+            "Invalid structured event file. Check mapping, timestamps, labels and limits.",
+        ) from exc
+
+
+@router.post("/applications/{ident}/datasets/import", status_code=201)
+def import_data(ident: str, form: ImportForm, c=Depends(context)):
+    c.require("owner", "analyst")
+    app = application(c, ident)
+    events, dups = parse_import(form, app)
+    if not events:
+        raise HTTPException(422, "Dataset is empty.")
+    ds = make_dataset(
+        c.db, app, form.name, events, form.window_seconds, "authorized import", dups
+    )
+    c.audit("Dataset imported", ds.id)
+    c.db.commit()
+    return fields(ds)
+
+
+def fit(db, dataset, form):
+    rows = db.get(DatasetRows, dataset.id).rows
+    threads = max(1, min(4, int(os.getenv("ML_THREADS", "1"))))
+    process = psutil.Process()
+    rss = process.memory_info().rss
+    artifact, metrics = ml.train(
+        rows,
+        form.algorithm,
+        features=form.features,
+        params=form.params,
+        test_fraction=form.test_fraction,
+        seed=form.seed,
+        threads=threads,
+    )
+    metrics["rss_before_bytes"] = rss
+    metrics["rss_after_bytes"] = process.memory_info().rss
+    m = record(
+        db,
+        dataset.workspace,
+        "models",
+        form.algorithm.replace("_", " ").title(),
+        {
+            "algorithm": form.algorithm,
+            "pipeline": "application",
+            "dataset_id": dataset.id,
+            "dataset_name": dataset.name,
+            "source": dataset.data["source"],
+            "window_seconds": dataset.data["window_seconds"],
+            "evaluation": metrics,
+        },
+        dataset.app_id,
+        "evaluated",
+    )
+    m.data = {**m.data, **artifacts.save(m.id, artifact)}
+    return m
+
+
+def run_job(job_id):
+    try:
+        with Main() as db:
+            job = db.get(Record, job_id)
+            if job.status == "cancel requested":
+                job.status = "cancelled"
+                db.commit()
+                return
+            job.status = "running"
+            db.commit()
+            ds = db.get(Record, job.data["dataset"])
+            try:
+                model = fit(db, ds, Training(**job.data))
+                db.refresh(job)
+                if job.status == "cancel requested":
+                    artifacts.location(model.id).unlink(missing_ok=True)
+                    db.delete(model)
+                    job.status = "cancelled"
+                else:
+                    job.status = "completed"
+                    job.data = {**job.data, "model": model.id}
+            except Exception as exc:
+                db.rollback()
+                job = db.get(Record, job_id)
+                job.status = "failed"
+                job.data = {
+                    **job.data,
+                    "error": str(exc)[:220]
+                    if isinstance(exc, ValueError)
+                    else "Training could not complete.",
+                }
+            record(
+                db,
+                job.workspace,
+                "notifications",
+                "Training " + job.status,
+                {"job": job.id},
+                job.app_id,
+                "unread",
+            )
+            db.commit()
+    finally:
+        slot.release()
+
+
+@router.post("/training", status_code=202)
+def start(form: Training, c=Depends(context)):
+    c.require("owner", "analyst")
+    ds = scoped(c, "datasets", form.dataset)
+    if ds.data.get("pipeline") != "application":
+        raise HTTPException(422, "Select an application-event dataset.")
+    if not slot.acquire(blocking=False):
+        raise HTTPException(409, "Another training job is running.")
+    try:
+        job = record(
+            c.db,
+            c.ws.id,
+            "jobs",
+            form.algorithm.replace("_", " ").title(),
+            form.model_dump(),
+            ds.app_id,
+            "queued",
+        )
+        c.audit("Training requested", job.id)
+        c.db.commit()
+        executor.submit(run_job, job.id)
+    except Exception:
+        slot.release()
+        raise
+    return fields(job)
+
+
+@router.post("/jobs/{ident}/cancel")
+def cancel(ident: str, c=Depends(context)):
+    c.require("owner", "analyst")
+    job = scoped(c, "jobs", ident, True)
+    if job.status not in ("queued", "running"):
+        raise HTTPException(409, "Job is already finished.")
+    job.status = "cancel requested"
+    c.db.commit()
+    return fields(job)
+
+
+@router.post("/models/{ident}/activate")
+def activate(ident: str, c=Depends(context)):
+    c.require("owner")
+    model = scoped(c, "models", ident)
+    if (
+        model.data.get("pipeline") != "application"
+        or not model.data["evaluation"]["deployable"]
+    ):
+        raise HTTPException(
+            422, "Model is incompatible with application-event deployment."
+        )
+    app = application(c, model.app_id, True)
+    if app.archived:
+        raise HTTPException(409, "Application is archived.")
+    try:
+        artifacts.load(model.id, model.data["signature"])
+    except (ValueError, OSError):
+        raise HTTPException(409, "Trusted artifact unavailable.") from None
+    previous = app.active_model
+    if previous and previous != model.id:
+        c.db.get(Record, previous).status = "archived"
+    app.active_model = model.id
+    model.status = "active"
+    c.audit("Model activation", {"model": ident, "previous": previous})
+    c.db.commit()
+    return {"active_model": ident, "previous": previous}
+
+
+@router.delete("/datasets/{ident}")
+def remove_dataset(ident: str, c=Depends(context)):
+    c.require("owner")
+    ds = scoped(c, "datasets", ident, True)
+    if any(
+        r.data.get("dataset_id") == ident or r.data.get("dataset") == ident
+        for r in c.db.scalars(
+            select(Record).where(
+                Record.workspace == c.ws.id, Record.kind.in_(["models", "jobs"])
+            )
+        )
+    ):
+        raise HTTPException(409, "A training record references this version.")
+    c.audit("Dataset deleted", ident)
+    c.db.delete(ds)
+    c.db.commit()
+    return {"ok": True}

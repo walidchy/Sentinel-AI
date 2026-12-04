@@ -1,0 +1,7 @@
+# Security and deployment
+
+Sentinel AI runs on loopback by default. The PostgreSQL workspace and synthetic demonstration use independent database users. The API scopes data by workspace and stores session tokens and ingestion credentials as keyed digests. Passwords use Argon2. Ingestion accepts a small event schema, pseudonymizes sources, limits requests, and deduplicates by application. Model artifacts are authenticated before deserialization.
+
+Before any production deployment, provision HTTPS at a reverse proxy. Set `SECURE_COOKIES=1` and `FRONTEND_ORIGIN` to the exact public origin, serve the frontend build with SPA fallback, and proxy the versioned API at the same origin. Protect configuration, database credentials, the HMAC key, and the local artifact directory with operating system permissions. Changing the HMAC key invalidates existing sessions, integrations, and model artifact signatures. Back up the database and artifact store together and test restoration.
+
+Use a single application process for the in-process training queue and rate limits. Review upstream rate limiting and logging, worker isolation, bounded request handling, retention scheduling, and software dependency scanning before scaling access. Export authorization and audit controls should be tested with representative organization roles. Incident response is advisory. Send suspected security issues privately to the repository owner with the affected version and impact.

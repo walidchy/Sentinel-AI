@@ -1,0 +1,68 @@
+﻿import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react"
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom"
+import * as Dialog from "@radix-ui/react-dialog"
+import { Activity, Bell, BookOpenCheck, Boxes, ChevronRight, Command, Cpu, Database, FileText, Fingerprint, FlaskConical, FolderOpen, GitCompareArrows, LayoutDashboard, ListFilter, ListTodo, LogOut, Menu, Moon, Network, PanelLeftClose, Search, Settings2, ShieldAlert, SlidersHorizontal, Sun, X, type LucideIcon } from "lucide-react"
+import "./console.css"
+
+type Session = {name:string,workspace:string,role:string,demo:boolean}
+type Item = [slug:string,en:string,fr:string,icon:LucideIcon]
+const groups: {en:string, fr:string,items:Item[]}[] = [
+  {en:"Workspace",fr:"Espace",items:[["overview","Overview","Vue d’ensemble",LayoutDashboard],["applications","Applications","Applications",Boxes],["events","Event explorer","Événements",Activity]]},
+  {en:"Security",fr:"Sécurité",items:[["alerts","Alerts","Alertes",ShieldAlert],["incidents","Incidents","Incidents",FolderOpen],["rules","Detection rules","Règles de détection",ListFilter],["sources","Source activity","Activité des sources",Fingerprint]]},
+  {en:"Machine learning",fr:"Apprentissage",items:[["datasets","Datasets","Jeux de données",Database],["features","Feature explorer","Variables",SlidersHorizontal],["studio","ML Studio","Studio ML",FlaskConical],["comparison","Model comparison","Comparaison",GitCompareArrows],["models","Model registry","Registre des modèles",Cpu]]},
+  {en:"Operations",fr:"Opérations",items:[["reports","Reports","Rapports",FileText],["notifications","Notifications","Notifications",Bell],["jobs","Background jobs","Traitements",ListTodo],["audit","Audit log","Journal d’audit",BookOpenCheck],["settings","Settings","Paramètres",Settings2]]}
+]
+const Language = createContext(false)
+export const useConsoleFrench = ()=>useContext(Language)
+
+export default function ConsoleShell({me,children,onLogout}:{me:Session,children:ReactNode,onLogout:()=>void}) {
+  const [fr,setFrench]=useState(()=>localStorage.getItem("sentinel-public-language")==="fr")
+  const [light,setLight]=useState(()=>localStorage.getItem("sentinel-public-theme")==="light")
+  const [mobile,setMobile]=useState(false)
+  const [collapsed,setCollapsed]=useState(false)
+  const [search,setSearch]=useState(false)
+  const [term,setTerm]=useState("")
+  const [choice,setChoice]=useState(0)
+  const mobileButton=useRef<HTMLButtonElement>(null)
+  const results=useRef<HTMLDivElement>(null)
+  const path=useLocation().pathname
+  const navigate=useNavigate()
+  const t=(en:string,french:string)=>fr?french:en
+  const allowed=(slug:string)=>slug!=="audit"||me.demo||["owner","admin"].includes(me.role)
+  const pages=groups.flatMap(group=>group.items).filter(([slug])=>allowed(slug))
+  const current=pages.find(([slug])=>path.split("/")[2]===slug)??pages[0]
+  const options=pages.filter(([slug,en,french])=>[slug,en,french].some(s=>s.toLowerCase().includes(term.trim().toLowerCase())))
+  const index=Math.min(choice,Math.max(0,options.length-1))
+  const initials=me.name.split(/\s+/).filter(Boolean).slice(0,2).map(x=>x[0]).join("").toUpperCase()
+  function openSearch(){setTerm("");setChoice(0);setSearch(true);setMobile(false)}
+  function choose(slug:string){setSearch(false);navigate("/console/"+slug)}
+  function closeMenu(){setMobile(false);mobileButton.current?.focus()}
+  useEffect(()=>{
+    const handler=(e:KeyboardEvent)=>{
+      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();setTerm("");setChoice(0);setSearch(s=>!s);setMobile(false)}
+      if(e.key==="Escape"&&mobile)closeMenu()
+    }
+    window.addEventListener("keydown",handler)
+    return ()=>window.removeEventListener("keydown",handler)
+  },[mobile])
+  useEffect(()=>{document.title=(fr?current[2]:current[1])+" · Sentinel AI"},[current,fr])
+  useEffect(()=>{results.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({block:"nearest"})},[index])
+  function switchTheme(){setLight(!light);localStorage.setItem("sentinel-public-theme",light?"dark":"light")}
+  function switchLanguage(){setFrench(!fr);localStorage.setItem("sentinel-public-language",fr?"en":"fr")}
+  return <Language.Provider value={fr}><div className={'console-root'+(light?' console-light':'')+(collapsed?' cc-collapsed':'')+(mobile?' cc-menu-open':'')} lang={fr?'fr':'en'}>
+    <a className="cc-skip" href="#console-main">{t("Skip to content","Aller au contenu")}</a>
+    {mobile&&<button className="cc-backdrop" aria-label={t("Close navigation","Fermer le menu")} onClick={closeMenu}/>}
+    <aside id="cc-sidebar" className="cc-sidebar"><div className="cc-brand-row"><Link to="/" className="cc-brand"><img alt="" src="/sentinel.svg"/><span>Sentinel <b>AI</b></span></Link><button className="cc-icon cc-hide-menu" onClick={closeMenu} aria-label={t("Close navigation","Fermer le menu")}><X size={18}/></button></div>
+      <div className="cc-ws"><div className="cc-ws-logo"><Network size={18}/></div><div><span>{t("Workspace","Espace de travail")}</span><strong title={me.workspace}>{me.workspace}</strong></div></div>
+      <nav className="cc-nav" aria-label={t("Console navigation","Navigation de la console")}>{groups.map(group=><div className="cc-nav-group" key={group.en}><p>{fr?group.fr:group.en}</p>{group.items.filter(([slug])=>allowed(slug)).map(([slug,en,french,Icon])=><NavLink onClick={()=>setMobile(false)} key={slug} title={fr?french:en} to={'/console/'+slug} className={({isActive})=>'cc-navlink'+(isActive||slug==='overview'&&path==='/console'?' active':'')}><Icon size={17} strokeWidth={1.7}/><span>{fr?french:en}</span></NavLink>)}</div>)}</nav>
+      <div className="cc-profile"><span className="cc-avatar">{initials||"S"}</span><div><strong>{me.name}</strong><small>{me.demo?t("Demo viewer","Démo en lecture"):me.role}</small></div><button className="cc-icon" onClick={onLogout} aria-label={t("Sign out","Déconnexion")} title={t("Sign out","Déconnexion")}><LogOut size={15}/></button></div>
+    </aside>
+    <div className="cc-body"><header className="cc-topbar"><button className="cc-icon cc-mobile-trigger" ref={mobileButton} aria-controls="cc-sidebar" aria-expanded={mobile} onClick={()=>setMobile(!mobile)} aria-label={t("Open navigation","Ouvrir la navigation")}><Menu size={20}/></button><button className="cc-icon cc-collapse" onClick={()=>setCollapsed(!collapsed)} aria-label={collapsed?t("Expand sidebar","Développer la barre latérale"):t("Collapse sidebar","Réduire la barre latérale")}><PanelLeftClose size={17}/></button><div className="cc-crumb"><span>{t("Console","Console")}</span><ChevronRight size={13}/><strong>{fr?current[2]:current[1]}</strong></div>
+      <div className="cc-top-actions"><button className="cc-search" onClick={openSearch} aria-label={t("Search console","Rechercher dans la console")}><Search size={15}/><span>{t("Search console","Rechercher")}</span><kbd>Ctrl K</kbd></button><button className="cc-icon cc-lang" aria-label={t("Afficher la console en français","Read console in English")} onClick={switchLanguage}>{fr?"EN":"FR"}</button><button className="cc-icon" aria-label={light?t("Use dark theme","Thème sombre"):t("Use light theme","Thème clair")} onClick={switchTheme}>{light?<Moon size={17}/>:<Sun size={17}/>}</button><Link to="/console/notifications" className="cc-icon" aria-label={t("Notifications","Notifications")}><Bell size={17}/></Link></div>
+    </header><main id="console-main" className="console-main">{me.demo&&<div className="cc-demo"><FlaskConical size={14}/><span>{t("Synthetic demo workspace","Espace de démonstration synthétique")}</span></div>}{children}</main></div>
+    <Dialog.Root open={search} onOpenChange={setSearch}><Dialog.Overlay className="cc-dialog-overlay"/><Dialog.Content className="cc-command" aria-describedby={undefined}><Dialog.Title className="cc-sr-only">{t("Search console pages","Rechercher des pages")}</Dialog.Title><div className="cc-command-input"><Search size={19}/><input aria-label={t("Search console pages","Rechercher des pages")} value={term} placeholder={t("Search console pages…","Rechercher des pages…")} aria-controls="cc-results" role="combobox" aria-autocomplete="list" aria-expanded={true} aria-activedescendant={options[index]?'cmd-'+options[index][0]:undefined} onChange={e=>{setTerm(e.target.value);setChoice(0)}} onKeyDown={e=>{
+      if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();setChoice(i=>Math.max(0,Math.min(options.length-1,i+(e.key==="ArrowDown"?1:-1))))}
+      if(e.key==="Enter"&&options[index]){e.preventDefault();choose(options[index][0])}
+    }}/><Dialog.Close className="cc-icon" aria-label={t("Close search","Fermer la recherche")}><X size={17}/></Dialog.Close></div><div className="cc-results" role="listbox" id="cc-results" ref={results} aria-label={t("Matching pages","Pages correspondantes")}>{options.length===0?<p>{t("No matching pages.","Aucune page correspondante.")}</p>:options.map(([slug,en,french,Icon],i)=><button key={slug} id={'cmd-'+slug} role="option" aria-selected={i===index} onClick={()=>choose(slug)}><Icon size={16}/>{fr?french:en}</button>)}</div><div className="cc-command-foot"><Command size={13}/>{t("Use the arrow keys to choose a page. Press Enter to open.","Utilisez les flèches puis Entrée pour ouvrir la page.")}</div></Dialog.Content></Dialog.Root>
+  </div></Language.Provider>
+}
