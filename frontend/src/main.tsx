@@ -14,6 +14,7 @@ import './base.css'
 const Shell=lazy(()=>import('./ConsoleShell'))
 const Pages=lazy(()=>import('./Pages'))
 const client=new QueryClient()
+const consolePages=new Set(['overview','applications','events','alerts','incidents','rules','sources','datasets','features','studio','comparison','models','reports','notifications','jobs','audit','settings'])
 type LoginForm={email:string,password:string,name?:string,workspace?:string,recovery_code?:string}
 const identityClass=()=>localStorage.getItem('sentinel-public-theme')==='light'?'identity identity-light':'identity'
 const creds=z.object({email:z.email(),password:z.string().min(12),name:z.string().optional(),workspace:z.string().optional(),recovery_code:z.string().optional()})
@@ -48,7 +49,7 @@ function Identity({mode}:{mode:'login'|'register'|'recover'}){
         <label>{t("Email")}<input required type="email" {...register('email')} autoComplete="username"/></label>
         {mode==='recover'&&<label>{t("Recovery code")}<input required {...register('recovery_code')} autoComplete="off"/></label>}
         <label>{t(mode==='recover'?'New password':'Password')}<input required type="password" minLength={12} maxLength={128} {...register('password')} autoComplete={mode==='login'?'current-password':'new-password'}/></label>
-        {error&&<p role="alert" className="entry-error">{error}</p>}
+        {error&&<p role="alert" className="entry-error">{t(error)}</p>}
         <button className="entry-button" disabled={formState.isSubmitting}>{t(mode==='register'?'Create workspace':mode==='recover'?'Reset password':'Sign in')}</button>
       </form>}
     <footer><Link to={mode==='login'?'/register':'/login'}>{t(mode==='login'?'Create workspace':'Sign in')}</Link>{mode==='login'&&<Link to="/recover">{t("Recover password")}</Link>}<Link to="/demo">{t("Explore demo")}</Link></footer>
@@ -69,7 +70,7 @@ function Problem({status,retry,message}:{status?:number,retry?:()=>void,message?
   const t=useText()
 
   const title=({401:'Sign in to continue',403:'Access restricted',404:'Page not found',500:'Something went wrong',503:'Maintenance mode'} as Record<number,string>)[status||0] || (navigator.onLine?'Connection interrupted':'You’re offline')
-  return <main className={identityClass()} lang={currentLanguage()}><section className="identity-card problem-card"><img src="/sentinel.svg" alt=""/>{status&&<small>HTTP {status}</small>}<h1>{t(title)}</h1>{message&&<p role="alert">{message}</p>}<div className="problem-actions">{retry&&status!==401&&<button className="entry-button" onClick={retry}>{t("Try again")}</button>}{status===401&&<Link className="entry-button" to="/login">{t("Sign in")}</Link>}<Link to="/">{t("Back to Sentinel AI")}</Link></div></section></main>
+  return <main className={identityClass()} lang={currentLanguage()}><section className="identity-card problem-card"><img src="/sentinel.svg" alt=""/>{status&&<small>HTTP {status}</small>}<h1>{t(title)}</h1>{message&&<p role="alert">{t(message)}</p>}<div className="problem-actions">{retry&&status!==401&&<button className="entry-button" onClick={retry}>{t("Try again")}</button>}{status===401&&<Link className="entry-button" to="/login">{t("Sign in")}</Link>}<Link to="/">{t("Back to Sentinel AI")}</Link></div></section></main>
 }
 class ConsoleFailure extends Component<{children:ReactNode},{failed:boolean}>{
   state={failed:false}
@@ -81,6 +82,7 @@ function Console(){
   const me=useData<Me>('/me')
   const nav=useNavigate()
   const cache=useQueryClient()
+  if(!consolePages.has(page))return <Problem status={404}/>
   if(me.isPending)return <Loading/>
   if(!me.data)return <Problem status={me.error instanceof ApiError?me.error.status:undefined} message={me.error?.message} retry={()=>void me.refetch()}/>
   const member=me.data

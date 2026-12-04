@@ -162,3 +162,10 @@
 .sl-brand img { transition:transform 180ms ease-out; }
 .sl-brand:hover img,.sl-brand:focus-visible img { transform:rotate(-8deg) scale(1.08); }
 @media(prefers-reduced-motion:reduce) { .sl-brand img { transition:none; transform:none; } }
+
+.sl-data-trace { animation:signal-travel 950ms linear infinite; }
+.sl-pipeline { display:flex; gap:12px; flex-wrap:wrap; margin:12px 0 0; padding:0; list-style:none; font-size:.78rem; }
+.sl-pipeline li { display:flex; gap:6px; align-items:center; color:var(--sl-muted); }
+.sl-pipeline svg { color:var(--sl-accent); }
+@keyframes signal-travel { to { stroke-dashoffset:-22; } }
+@media(prefers-reduced-motion:reduce){.sl-data-trace{animation:none}}

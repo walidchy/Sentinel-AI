@@ -26,6 +26,11 @@ def environment(tmp_path, monkeypatch):
 
 def test_owner_to_model_to_incident_report(environment):
     client = environment
+    assert client.get("/api/v1/me", headers={"X-Sentinel-Demo": "1"}).status_code == 503
+    assert (
+        client.post("/api/v1/auth/logout", headers={"X-Sentinel-Demo": "1"}).status_code
+        == 403
+    )
     owner = {
         "name": "Owner",
         "email": "owner@example.test",
@@ -279,14 +284,99 @@ def test_owner_to_model_to_incident_report(environment):
     assert client.post(
         f"/api/v1/applications/{app_id}/events/import", json=payload
     ).json() == {"accepted": 0, "duplicates": 2}
-    assert client.post("/api/v1/retention?days=1").status_code == 200
-    version = client.get("/api/v1/operations/preferences").json()
+    contradictory = {**older, "status": 503}
+    assert (
+        client.post(
+            f"/api/v1/applications/{app_id}/events/import",
+            json={**payload, "content": json.dumps([older, contradictory])},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            f"/api/v1/applications/{app_id}/datasets/import",
+            json={**payload, "content": '[{"event_id":"a","event_id":"b"}]'},
+        ).status_code
+        == 422
+    )
+    revision = client.post(
+        f"/api/v1/applications/{app_id}/datasets",
+        json={"name": "ignored for a revision", "parent_version": ds.json()["id"]},
+    )
+    assert revision.status_code == 201
+    assert (
+        revision.json()["data"]["version"] == 2
+        and revision.json()["name"] == ds.json()["name"]
+    )
+    revision_id = revision.json()["id"]
+    assert (
+        client.post(f"/api/v1/datasets/{revision_id}/archive").json()["status"]
+        == "archived"
+    )
+    assert (
+        client.post(
+            "/api/v1/training",
+            json={"dataset": revision_id, "algorithm": "statistical"},
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(f"/api/v1/datasets/{revision_id}/restore").json()["status"]
+        == "ready"
+    )
+
+    archive = [
+        {
+            **event,
+            "event_id": "archive-" + event["event_id"],
+            "timestamp": (
+                datetime.fromisoformat(event["timestamp"]) - timedelta(days=2)
+            ).isoformat(),
+        }
+        for event in failures
+    ]
+    assert (
+        client.post(
+            f"/api/v1/applications/{app_id}/events/import",
+            json={
+                **payload,
+                "content": json.dumps(archive),
+            },
+        ).json()["accepted"]
+        == 10
+    )
+    old_date = archive[0]["timestamp"][:10]
+    old_alert = next(
+        a
+        for a in client.get("/api/v1/records/alerts").json()
+        if a["data"]["method"] == "rule"
+        and a["data"]["first_observed"].startswith(old_date)
+    )
+    evidence = client.post(
+        f"/api/v1/incidents/{incident['id']}/evidence",
+        json={"alerts": [old_alert["id"]], "preserve": True},
+    )
+    assert evidence.status_code == 200
+    snapshots = evidence.json()["data"]["preserved_events"]
+    assert snapshots and all(
+        "source" not in e and "external_id" not in e for e in snapshots
+    )
     assert (
         client.put(
-            "/api/v1/operations/preferences",
-            json={**version, "scheduled_retention": True},
+            "/api/v1/operations/retention", json={"days": 1, "scheduled": True}
         ).status_code
         == 200
+    )
+    assert client.patch(
+        "/api/v1/operations/preferences",
+        json={
+            "minimum_severity": "critical",
+            "quiet_start_utc": 20,
+            "quiet_end_utc": 6,
+        },
+    ).json()["scheduled_retention"]
+    assert (
+        client.get("/api/v1/operations/retention?days=1").json()["expired_events"] == 11
     )
     from sentinel.operations import cleanup
 
@@ -295,9 +385,37 @@ def test_owner_to_model_to_incident_report(environment):
         "/api/v1/events", params={"days": 7, "end": older["timestamp"]}
     )
     assert response.json()["items"] == []
+    assert client.get("/api/v1/events/" + snapshots[0]["id"]).status_code == 404
+    assert (
+        client.get(f"/api/v1/records/incidents/{incident['id']}").json()["data"][
+            "preserved_events"
+        ]
+        == snapshots
+    )
+    assert (
+        client.get("/api/v1/operations/retention?days=1").json()[
+            "last_scheduled_removed"
+        ]
+        == 11
+    )
     assert any(
         x["name"] == "Scheduled retention cleanup"
         for x in client.get("/api/v1/records/audit").json()
+    )
+    old_session = client.cookies.get("sentinel_session")
+    assert (
+        client.post(
+            "/api/v1/auth/login",
+            json={"email": owner["email"], "password": owner["password"]},
+        ).status_code
+        == 200
+    )
+    assert client.post("/api/v1/sessions/revoke-others").json()["revoked"] == 1
+    assert (
+        client.get(
+            "/api/v1/me", headers={"Cookie": "sentinel_session=" + old_session}
+        ).status_code
+        == 401
     )
     assert client.post("/api/v1/auth/logout").status_code == 200
     owner.update(email="second@example.test", workspace="Other workspace")
@@ -311,6 +429,12 @@ def test_owner_to_model_to_incident_report(environment):
     assert client.post(f"/api/v1/models/{model}/approve").status_code == 404
 
     assert client.get("/api/v1/incidents/" + incident["id"] + "/pdf").status_code == 404
+    assert (
+        client.post(
+            f"/api/v1/incidents/{incident['id']}/evidence", json={"preserve": True}
+        ).status_code
+        == 404
+    )
     assert (
         client.post("/api/v1/alerts/acknowledge", json={"ids": ids}).status_code == 404
     )

@@ -56,7 +56,9 @@ def login(
     form: Credentials, request: Request, response: Response, db=Depends(database)
 ):
     protect(request)
-    user = db.scalar(select(User).where(User.email == form.email.casefold()))
+    user = db.scalar(
+        select(User).where(User.email == form.email.casefold()).with_for_update()
+    )
     if (
         not check_password(user.password if user else dummy_hash, form.password)
         or not user
@@ -132,6 +134,19 @@ def revoke(sid: str, c=Depends(context)):
     c.db.execute(delete(Login).where(Login.id == sid, Login.user == c.user))
     c.db.commit()
     return {"ok": True}
+
+
+@router.post("/sessions/revoke-others")
+def revoke_others(request: Request, c=Depends(context)):
+    c.require("owner", "analyst", "developer", "viewer")
+    current = digest(request.cookies.get("sentinel_session", ""))
+    c.db.refresh(c.db.get(User, c.user), with_for_update=True)
+    count = c.db.execute(
+        delete(Login).where(Login.user == c.user, Login.digest != current)
+    ).rowcount
+    c.audit("Other sessions revoked", {"count": count})
+    c.db.commit()
+    return {"revoked": count}
 
 
 class PasswordChange(Form):

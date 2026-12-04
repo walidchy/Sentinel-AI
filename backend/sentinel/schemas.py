@@ -119,10 +119,11 @@ class IncidentUpdate(Form):
         "reopened",
     ]
     note: str = Field(min_length=1, max_length=1200)
-    assignee: str = Field(default="", max_length=80)
+    assignee: str | None = Field(default=None, max_length=40)
 
 
 class DatasetForm(Form):
+    parent_version: str | None = Field(default=None, max_length=40)
     name: str = Field(min_length=1, max_length=100)
     window_seconds: Literal[60, 300, 900] = 300
 

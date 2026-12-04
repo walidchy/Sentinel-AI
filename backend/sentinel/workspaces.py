@@ -45,6 +45,16 @@ def new_workspace(form: Name, c=Depends(context)):
     return {"id": ws.id, "name": ws.name, "role": "owner"}
 
 
+@router.put("/workspaces/current")
+def rename_workspace(form: Name, c=Depends(context)):
+    c.require("owner")
+    c.db.refresh(c.ws, with_for_update=True)
+    c.ws.name = form.name
+    c.audit("Workspace renamed", c.ws.id)
+    c.db.commit()
+    return {"id": c.ws.id, "name": c.ws.name, "role": c.role}
+
+
 @router.get("/members")
 def members(c=Depends(context)):
     if c.role != "owner" or c.demo:

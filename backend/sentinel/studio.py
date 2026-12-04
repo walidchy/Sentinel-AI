@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import psutil
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import Field, ValidationError
 from sqlalchemy import select
 
@@ -45,7 +45,9 @@ def application(c, ident, lock=False):
     return app
 
 
-def make_dataset(db, app, name, events, width, source, duplicates=0):
+def make_dataset(
+    db, app, name, events, width, source, duplicates=0, parent_version=None
+):
     rows = ml.aggregate(events, width)
     if not rows:
         raise ValueError("No event windows available.")
@@ -56,6 +58,9 @@ def make_dataset(db, app, name, events, width, source, duplicates=0):
             "mean": float(col.mean()),
             "max": float(col.max()),
             "missing": int(np.isnan(col).sum()),
+            "type": "integer"
+            if all(type(row[key]) is int for row in rows)
+            else "number",
         }
         for key, col in zip(ml.FEATURES, matrix.T)
     }
@@ -88,6 +93,8 @@ def make_dataset(db, app, name, events, width, source, duplicates=0):
         .order_by(Record.created.desc())
         .limit(1)
     )
+    if parent_version and (previous is None or previous.id != parent_version):
+        raise HTTPException(409, "Refresh the dataset and select its latest version.")
     counts = dict(Counter(r.get("label") or "unlabeled" for r in rows))
     item = record(
         db,
@@ -118,10 +125,91 @@ def make_dataset(db, app, name, events, width, source, duplicates=0):
     return item
 
 
+def dataset_target(c, ident, form):
+    app = application(c, ident)
+    if not form.parent_version:
+        return app, form.name
+    parent = scoped(c, "datasets", form.parent_version)
+    if parent.app_id != app.id or parent.data.get("pipeline") != "application":
+        raise HTTPException(404, "Dataset version not found.")
+    return app, parent.name
+
+
+@router.get("/datasets/{ident}/versions")
+def versions(ident: str, c=Depends(context)):
+    ds = scoped(c, "datasets", ident)
+    rows = c.db.scalars(
+        select(Record)
+        .where(
+            Record.workspace == c.ws.id,
+            Record.kind == "datasets",
+            Record.app_id == ds.app_id,
+            Record.name == ds.name,
+        )
+        .order_by(Record.created.desc())
+        .limit(100)
+    )
+    return [
+        {
+            "id": r.id,
+            "created": r.created,
+            "status": r.status,
+            "version": r.data.get("version"),
+            "windows": r.data.get("windows"),
+            "events": r.data.get("events"),
+            "source": r.data.get("source"),
+        }
+        for r in rows
+    ]
+
+
+@router.post("/datasets/{ident}/archive")
+@router.post("/datasets/{ident}/restore")
+def dataset_state(ident: str, request: Request, c=Depends(context)):
+    c.require("owner")
+    item = scoped(c, "datasets", ident, True)
+    if item.data.get("pipeline") != "application":
+        raise HTTPException(409, "Only application datasets can be archived.")
+    status = "ready" if request.url.path.endswith("/restore") else "archived"
+    if item.status != status:
+        item.status = status
+        c.audit("Dataset restored" if status == "ready" else "Dataset archived", ident)
+        c.db.commit()
+    return {"status": item.status}
+
+
+@router.get("/model-health")
+def model_health(c=Depends(context)):
+    pairs = c.db.execute(
+        select(Application, Record)
+        .join(Record, Record.id == Application.active_model)
+        .where(
+            Application.workspace == c.ws.id,
+            Application.archived.is_(False),
+            Record.workspace == c.ws.id,
+            Record.app_id == Application.id,
+            Record.kind == "models",
+        )
+        .order_by(Application.name)
+        .limit(100)
+    )
+    return [
+        {
+            "application": app.name,
+            "model_id": model.id,
+            "model": model.name,
+            "monitoring": model.data.get("monitoring", {}),
+            "last_inference_ms": model.data.get("last_inference_ms"),
+            "predictions": model.data.get("predictions", 0),
+        }
+        for app, model in pairs
+    ]
+
+
 @router.post("/applications/{ident}/datasets", status_code=201)
 def snapshot(ident: str, form: DatasetForm, c=Depends(context)):
     c.require("owner", "analyst")
-    app = application(c, ident)
+    app, name = dataset_target(c, ident, form)
     events = list(
         reversed(
             [
@@ -142,7 +230,13 @@ def snapshot(ident: str, form: DatasetForm, c=Depends(context)):
         ]
     try:
         ds = make_dataset(
-            c.db, app, form.name, events, form.window_seconds, "authorized application"
+            c.db,
+            app,
+            name,
+            events,
+            form.window_seconds,
+            "authorized application",
+            parent_version=form.parent_version,
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
@@ -157,40 +251,72 @@ class ImportForm(DatasetForm):
     mapping: dict[str, str] = Field(default_factory=dict, max_length=20)
 
 
+def distinct_fields(entries):
+    result = {}
+    for key, value in entries:
+        if key is None or key in result:
+            raise ValueError("Duplicate or missing column name.")
+        result[key] = value
+    return result
+
+
 def parse_import(form, maximum=MAX_EVENTS):
     try:
-        raw = (
-            csv.DictReader(io.StringIO(form.content))
-            if form.format == "csv"
-            else json.loads(form.content)
-        )
-        if isinstance(raw, dict):
-            raw = raw["events"]
+        if form.format == "csv":
+            raw = csv.DictReader(io.StringIO(form.content, newline=""), strict=True)
+            headers = raw.fieldnames
+            if not headers or len(headers) > 32 or len(set(headers)) != len(headers):
+                raise ValueError("Invalid CSV header.")
+        else:
+            raw = json.loads(form.content, object_pairs_hook=distinct_fields)
+            if isinstance(raw, dict):
+                raw = raw["events"]
+            if not isinstance(raw, list):
+                raise ValueError("Expected an event array.")
         clean = []
-        seen = set()
+        seen = {}
         duplicates = 0
+        labels = {
+            "normal",
+            "authentication anomaly",
+            "resource abuse",
+            "authorization anomaly",
+            "other suspicious",
+        }
         for index, row in enumerate(raw):
-            if index >= maximum or not isinstance(row, dict):
-                raise ValueError()
-            row = {form.mapping.get(k, k): v for k, v in row.items()}
-            label = row.pop("label", None)
-            item = InputEvent.model_validate(row)
+            if (
+                index >= maximum
+                or not isinstance(row, dict)
+                or len(row) > 32
+                or None in row
+            ):
+                raise ValueError("Invalid row.")
+            mapped = distinct_fields(
+                (form.mapping.get(k, k), v) for k, v in row.items()
+            )
+            label = mapped.pop("label", None)
+            if label not in (None, "") and (
+                not isinstance(label, str) or label not in labels
+            ):
+                raise ValueError("Invalid label.")
+            item = InputEvent.model_validate(mapped)
+            pair = (item, label or None)
             if item.event_id in seen:
+                if seen[item.event_id] != pair:
+                    raise ValueError("Conflicting rows share an event identifier.")
                 duplicates += 1
                 continue
-            seen.add(item.event_id)
-            if label:
-                if not isinstance(label, str) or label not in {
-                    "normal",
-                    "authentication anomaly",
-                    "resource abuse",
-                    "authorization anomaly",
-                    "other suspicious",
-                }:
-                    raise ValueError()
-            clean.append((item, label))
+            seen[item.event_id] = pair
+            clean.append(pair)
         return clean, duplicates
-    except (ValueError, TypeError, KeyError, csv.Error, ValidationError) as exc:
+    except (
+        ValueError,
+        TypeError,
+        KeyError,
+        RecursionError,
+        csv.Error,
+        ValidationError,
+    ) as exc:
         raise HTTPException(
             422,
             "Invalid structured event file. Check mapping, timestamps, labels and limits.",
@@ -200,16 +326,26 @@ def parse_import(form, maximum=MAX_EVENTS):
 @router.post("/applications/{ident}/datasets/import", status_code=201)
 def import_data(ident: str, form: ImportForm, c=Depends(context)):
     c.require("owner", "analyst")
-    app = application(c, ident)
+    app, name = dataset_target(c, ident, form)
     parsed, dups = parse_import(form)
     events = [
         {**normalized(app, item), "label": label or None} for item, label in parsed
     ]
     if not events:
         raise HTTPException(422, "Dataset is empty.")
-    ds = make_dataset(
-        c.db, app, form.name, events, form.window_seconds, "authorized import", dups
-    )
+    try:
+        ds = make_dataset(
+            c.db,
+            app,
+            name,
+            events,
+            form.window_seconds,
+            "authorized import",
+            dups,
+            parent_version=form.parent_version,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
     c.audit("Dataset imported", ds.id)
     c.db.commit()
     return fields(ds)
@@ -352,7 +488,9 @@ def run_job(job_id):
 @router.post("/training", status_code=202)
 def start(form: Training, c=Depends(context)):
     c.require("owner", "analyst")
-    ds = scoped(c, "datasets", form.dataset)
+    ds = scoped(c, "datasets", form.dataset, True)
+    if ds.status != "ready":
+        raise HTTPException(409, "Restore this dataset version before training.")
     if ds.data.get("pipeline") != "application":
         raise HTTPException(422, "Select an application-event dataset.")
     if not slot.acquire(blocking=False):

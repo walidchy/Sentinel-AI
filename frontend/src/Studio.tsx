@@ -3,12 +3,12 @@ import {useState} from 'react'
 import {BarChart,Bar,LineChart,Line,ResponsiveContainer,XAxis,YAxis,Tooltip,CartesianGrid} from 'recharts'
 import {Link} from 'react-router-dom'
 import {api,useData} from './api'
-import {Action,Badge,Empty,Head,Json,Table,Values,num,obj,pct,pretty,str,writable,type Entry,type Me} from './ui'
+import {Action,Badge,Empty,Head,Json,Skeleton,Table,Values,num,obj,pct,pretty,str,writable,type Entry,type Me} from './ui'
 
 export function Studio({me}:{me:Me}){
   const t=useText()
 
-  const ds=useData<Entry[]>('/records/datasets')
+  const ds=useData<Entry[]>('/records/datasets?compact=true')
   const jobs=useData<Entry[]>('/records/jobs',2000)
   const fields=useData<{features:string[]}>('/features')
   const running=jobs.data?.find(j=>j.status==='running'||j.status==='queued'||j.status==='cancel requested')
@@ -20,8 +20,8 @@ export function Studio({me}:{me:Me}){
       for(const k of ['n_estimators','contamination','max_depth','C','eps','false_positive_budget'])if(f.get(k))params[k]=Number(f.get(k))
       return api('/training','POST',{dataset:f.get('dataset'),algorithm,features:f.getAll('features').length?f.getAll('features'):null,params,test_fraction:Number(f.get('test_fraction')),seed:Number(f.get('seed'))})
     }}>
-    <label>{t("Dataset")}<select name="dataset" required><option value="">{t("Select a dataset")}</option>{ds.data?.filter(x=>x.data.pipeline==='application').map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
-    <label>{t("Algorithm")}<select value={algorithm} onChange={e=>set(e.target.value)}>{algorithms.map(x=><option key={x} value={x}>{pretty(x)}</option>)}</select></label>
+    <label>{t("Dataset")}<select name="dataset" required><option value="">{t("Select a dataset")}</option>{ds.data?.filter(x=>x.data.pipeline==='application'&&x.status==='ready').map(x=><option key={x.id} value={x.id}>{x.name}{x.data.version!=null?' · v'+str(x.data.version):''}</option>)}</select></label>
+    <label>{t("Algorithm")}<select value={algorithm} onChange={e=>set(e.target.value)}>{algorithms.map(x=><option key={x} value={x}>{t(pretty(x))}</option>)}</select></label>
     {['isolation_forest','random_forest','extra_trees','validated_hybrid'].includes(algorithm)&&<label>{t("Estimators")}<input type="number" name="n_estimators" min={8} max={256} defaultValue={80}/></label>}
     {algorithm==='isolation_forest'&&<label>{t("Contamination")}<input name="contamination" type="number" min={.001} max={.5} step={.001} defaultValue={.03}/></label>}
     {['random_forest','extra_trees','decision_tree'].includes(algorithm)&&<label>{t("Max depth")}<input name="max_depth" type="number" min={1} max={24} defaultValue={8}/></label>}
@@ -29,12 +29,29 @@ export function Studio({me}:{me:Me}){
     {algorithm==='validated_hybrid'&&<label>{t("Validation false-positive budget")}<input name="false_positive_budget" type="number" min={.001} max={.25} step={.001} defaultValue={.05}/></label>}
     {algorithm==='dbscan' &&<label>{t("Neighborhood radius")}<input name="eps" type="number" min={.01} max={5} step="any" defaultValue={.8}/></label>}
     <label>{t("Test fraction")}<input name="test_fraction" type="number" min={.1} max={.45} step={.01} defaultValue={.25}/></label><label>{t("Random seed")}<input name="seed" type="number" min={0} max={2147483647} defaultValue={42}/></label>
-    <label>{t("Feature subset")}<select name="features" multiple>{fields.data?.features.map(x=><option key={x} value={x}>{pretty(x)}</option>)}</select></label>
+    <label>{t("Feature subset")}<select name="features" multiple>{fields.data?.features.map(x=><option key={x} value={x}>{t(pretty(x))}</option>)}</select></label>
     </Action>:<><p>{t("View the saved experiments and actual metrics for the demonstration workspace.")}</p><Link className="btn primary" to="/console/models">{t("Inspect trained models")}</Link></>}</section>
     <section className="panel"><h2>{t("Training jobs")}</h2>{running&&<ol className="training-stages" aria-label={t("Training stages")}>{['Queued','Fitting and evaluating','Saving signed model'].map((label,i)=>{
       const current=running.status==='queued'?0:running.data.stage==='Saving signed model'?2:1
       return <li key={label} aria-current={current===i?'step':undefined} className={i<current?'stage-done':current===i?'stage-current':''}>{t(label)}</li>
-    })}</ol>}{jobs.data?.length?jobs.data.map(j=><p className="signal" key={j.id}><span>{j.name}<small>{str(j.data.stage)}</small></span><Badge value={j.status}/></p>):<Empty text={t("No active training jobs.")}/>}<Link to="/console/jobs">{t("View job history")}</Link></section></div></>
+    })}</ol>}{jobs.data?.length?jobs.data.map(j=><p className="signal" key={j.id}><span>{j.name}<small>{t(str(j.data.stage))}</small></span><Badge value={j.status}/></p>):<Empty text={t("No active training jobs.")}/>}<Link to="/console/jobs">{t("View job history")}</Link></section></div><ModelHealth/></>
+}
+function ModelHealth(){
+  const t=useText()
+  const q=useData<{application:string,model_id:string,model:string,monitoring:Record<string,unknown>,predictions:number,last_inference_ms?:number}[]>('/model-health',15000)
+  return <section className="panel studio-health"><h2>{t('Active model health')}</h2>
+    <p>{t('Drift checks compare recent windows with the model’s training reference. Warnings begin after 30 distinct windows.')}</p>
+    {q.isPending?<Skeleton/>:q.data?.length?<Table heads={['Application','Active model','Observed windows','Recent flag rate','Last inference (ms)','State']}>
+      {q.data.map(row=>{
+        const m=row.monitoring
+        const warnings=Array.isArray(m.warnings)?m.warnings:[]
+        return <tr key={row.model_id}><td>{row.application}</td>
+          <td><Link to={'/console/models?inspect='+row.model_id}>{row.model}</Link></td>
+          <td>{num(m.sample_windows??0)}</td><td>{pct(m.flag_rate)}</td><td>{num(row.last_inference_ms)}</td>
+          <td>{warnings.length?<span className="badge tone-high">{warnings.map(w=>t(str(w))).join(' · ')}</span>:<Badge value={Number(m.sample_windows)>=30?'Stable':'Collecting observations'}/>}</td>
+        </tr>
+      })}</Table>:<Empty text="No models are enabled for this workspace."/>}
+  </section>
 }
 export function Features(){
   const t=useText()
@@ -46,10 +63,13 @@ export function Features(){
   const current=list.find(x=>x.id===selected)||list[0]
   return <><Head title={t("Feature explorer")} description={t("Distributions computed from application windows.")}/><section className="panel">
     {current?<><label>{t("Dataset")+" "}<select value={current.id} onChange={e=>set(e.target.value)}>{list.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
-    {Array.isArray(obj(current.data.histograms)[feature])&&<><label>{t("Distribution")}<select value={feature} onChange={e=>setFeature(e.target.value)}>{Object.keys(obj(current.data.histograms)).map(k=><option key={k} value={k}>{pretty(k)}</option>)}</select></label><ResponsiveContainer width="100%" height={190}><BarChart data={obj(current.data.histograms)[feature] as object[]}><XAxis dataKey="low" tickFormatter={num}/><YAxis/><Tooltip/><Bar name="Windows" dataKey="count" fill="#138c87"/></BarChart></ResponsiveContainer></>}
-    <h3>{t("Class distribution")}</h3><Values values={obj(current.data.classes)}/>
+    {Array.isArray(obj(current.data.histograms)[feature])&&<><label>{t("Distribution")}<select value={feature} onChange={e=>setFeature(e.target.value)}>{Object.keys(obj(current.data.histograms)).map(k=><option key={k} value={k}>{t(pretty(k))}</option>)}</select></label><ResponsiveContainer width="100%" height={190}><BarChart data={obj(current.data.histograms)[feature] as object[]}><XAxis dataKey="low" tickFormatter={num}/><YAxis/><Tooltip/><Bar name={t('Windows')} dataKey="count" fill="#138c87"/></BarChart></ResponsiveContainer></>}
+    <h3>{t("Class distribution")}</h3><ul className="class-distribution">{Object.entries(obj(current.data.classes)).map(([label,count])=><li key={label}>
+      <span>{t(pretty(label))}</span><strong>{num(count)}</strong>
+      <meter min={0} max={Math.max(1,Number(current.data.windows))} value={Number(count)} aria-label={t(pretty(label))}/>
+    </li>)}</ul>
     <details><summary>{t("Feature correlations")}</summary><Table heads={['Feature pair','Pearson r']}>{Object.entries(obj(current.data.correlations)).map(([pair,r])=><tr key={pair}><td>{pretty(pair.replace(' ? ',' × '))}</td><td>{num(r)}</td></tr>)}</Table></details>
-    <Table heads={['Feature' ,'Minimum','Mean','Maximum','Missing']}>{Object.entries(obj(current.data.summary)).map(([k,v])=><tr key={k}><td>{pretty(k)}</td>{['min','mean','max','missing'].map(f=><td key={f}>{num(obj(v)[f])}</td>)}</tr>)}</Table></>:<Empty text={t("Import an application dataset to inspect its features.")}/>}
+    <Table heads={['Feature','Data type','Minimum','Mean','Maximum','Missing']}>{Object.entries(obj(current.data.summary)).map(([k,v])=><tr key={k}><td>{t(pretty(k))}</td><td>{t(pretty(obj(v).type||'number'))}</td>{['min','mean','max','missing'].map(f=><td key={f}>{num(obj(v)[f])}</td>)}</tr>)}</Table></>:<Empty text={t("Import an application dataset to inspect its features.")}/>}
   </section></>
 }
 function Curve({title,data,x,y}:{title:string,data:unknown,x:string,y:string}){
@@ -67,15 +87,15 @@ export function ModelDetails({entry,me,appName}:{entry:Entry,me:Me,appName?:stri
   return <><p><Badge value={d.pipeline}/> <Badge value={entry.status}/> {appName&&<strong>{appName} · </strong>}{str(d.dataset_name)}</p>
     <Values values={{accuracy:pct(m.accuracy??m.binary_accuracy),precision:pct(m.precision_macro??m.binary_precision),recall:pct(m.recall_macro??m.binary_recall),F1:pct(m.f1_macro??m.binary_f1),'False-positive rate':pct(m.false_positive_rate),'False-negative rate':pct(m.false_negative_rate),'Training seconds':m.training_seconds,'Inference ms per record':m.inference_ms_per_flow??m.inference_ms_per_window,'Artifact bytes':d.artifact_bytes,'RSS after (MiB)':typeof m.rss_after_bytes==='number'?m.rss_after_bytes/1048576:undefined}}/>
     <p>{str(m.evaluation_method)}</p>{m.evaluation_split!=null&&<Badge value={m.evaluation_split}/>}
-    {matrix.length>0&&<><h3>{t("Confusion matrix")}</h3><Table heads={['Actual / predicted',...labels]}>{matrix.map((row,i)=><tr key={i}><th scope="row">{labels[i]}</th>{(row as unknown[]).map((v,j)=><td key={j}>{num(v)}</td>)}</tr>)}</Table></>}
+    {matrix.length>0&&<><h3>{t("Confusion matrix")}</h3><Table heads={['Actual / predicted',...labels]}>{matrix.map((row,i)=><tr key={i}><th scope="row">{t(pretty(labels[i]))}</th>{(row as unknown[]).map((v,j)=><td key={j}>{num(v)}</td>)}</tr>)}</Table></>}
     <Curve title={t("Precision by recall")} data={m.pr_curve} x="recall" y="precision"/>
     <Curve title={t("Detection rate by false-positive rate")} data={m.roc_curve} x="fpr" y="tpr"/>
     {Array.isArray(m.threshold_analysis)&&<details><summary>{t("Threshold sensitivity on evaluation data")}</summary><Table heads={['Threshold','Precision','Recall','False-positive rate']}>{m.threshold_analysis.map((point,i)=>{const v=obj(point);return <tr key={i}><td>{num(v.threshold)}</td><td>{pct(v.precision)}</td><td>{pct(v.recall)}</td><td>{pct(v.false_positive_rate)}</td></tr>})}</Table></details>}
     {importance.length>0&&<><h3>{t("Global feature importance")}</h3><Values values={Object.fromEntries(importance)}/></>}
     {Array.isArray(m.false_positive_examples)&&<><h3>{t("False-positive examples")}</h3>{m.false_positive_examples.length?<Json value={m.false_positive_examples}/>:<p>{t("No false positives in the evaluated subset.")}</p>}</>}
-    {Array.isArray(m.false_negative_examples)&&<details><summary>False-negative examples ({m.false_negative_examples.length})</summary><Json value={m.false_negative_examples}/></details>}
+    {Array.isArray(m.false_negative_examples)&&<details><summary>{t("False-negative examples")} ({m.false_negative_examples.length})</summary><Json value={m.false_negative_examples}/></details>}
     {d.same_window_comparison!=null&&<MatchedComparison data={obj(d.same_window_comparison)}/>}
-    {d.pipeline==='application'&&<><h3>{t("Live model monitoring")}</h3>{d.monitoring?<><Values values={{'Distinct recent windows':obj(d.monitoring).sample_windows,'Measurements outside training interval':pct(obj(d.monitoring).mean_outside_training_interval),'Recent flag rate':pct(obj(d.monitoring).flag_rate),'Reference flag rate':pct(obj(d.monitoring).evaluation_flag_rate)}}/><Values values={Object.fromEntries(Object.entries(obj(obj(d.monitoring).feature_shift_rates)).map(([feature,rate])=>[pretty(feature),pct(rate)]))}/><p>{(obj(d.monitoring).warnings as string[]||[]).join(' · ')||'Drift checks require 30 distinct windows. No warning recorded.'}</p></>:<p>{t("Awaiting inference on this version.")}</p>}</>}
+    {d.pipeline==='application'&&<><h3>{t("Live model monitoring")}</h3>{d.monitoring?<><Values values={{'Distinct recent windows':obj(d.monitoring).sample_windows,'Measurements outside training interval':pct(obj(d.monitoring).mean_outside_training_interval),'Recent flag rate':pct(obj(d.monitoring).flag_rate),'Reference flag rate':pct(obj(d.monitoring).evaluation_flag_rate)}}/><Values values={Object.fromEntries(Object.entries(obj(obj(d.monitoring).feature_shift_rates)).map(([feature,rate])=>[pretty(feature),pct(rate)]))}/><p>{(obj(d.monitoring).warnings as string[]||[]).map(t1=>t(t1)).join(' · ')||t('Drift checks require 30 distinct windows. No warning recorded.')}</p></>:<p>{t("Awaiting inference on this version.")}</p>}</>}
     <h3>{t("Evaluation and configuration")}</h3><Json value={{hyperparameters:m.hyperparameters,baseline:m.baseline,deterministic_rules:m.deterministic_rules,score_distribution:m.score_distribution,legitimate_spikes:m.legitimate_spikes,selection:d.validation_selection}}/>
     {d.approved_at!=null&&<p>{t("Approved")+" "}{new Date(str(d.approved_at)).toLocaleString()}</p>}
     {me.role==='owner'&&d.pipeline==='application'&&m.deployable===true&&entry.status!=='active'&&

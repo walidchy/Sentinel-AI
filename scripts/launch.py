@@ -6,6 +6,7 @@ import argparse
 import importlib.util
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -15,6 +16,7 @@ import urllib.request
 import webbrowser
 from contextlib import ExitStack
 from pathlib import Path
+
 
 from local_postgres import ROOT, start, stop
 
@@ -53,6 +55,7 @@ def configuration():
         "sqlalchemy",
         "alembic",
         "pydantic",
+        "psutil",
         "uvicorn",
         "psycopg",
         "sklearn",
@@ -143,13 +146,32 @@ def frontend_check():
 
 
 def child_shutdown(child):
-    if child.poll() is None:
-        child.terminate()
+    import psutil
+
+    if child.poll() is not None:
+        return
+    try:
+        descendants = psutil.Process(child.pid).children(recursive=True)
+    except psutil.NoSuchProcess:
+        descendants = []
+    child.terminate()
+    # Windows virtual-environment shims and Vite can own child interpreters.
+    for process in reversed(descendants):
         try:
-            child.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            child.kill()
-            child.wait(timeout=5)
+            process.terminate()
+        except psutil.NoSuchProcess:
+            pass
+    _, alive = psutil.wait_procs(descendants, timeout=4)
+    for process in alive:
+        try:
+            process.kill()
+        except psutil.NoSuchProcess:
+            pass
+    try:
+        child.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait(timeout=5)
 
 
 def wait_ready(services):
@@ -256,6 +278,8 @@ def main():
 
 
 if __name__ == "__main__":
+    if os.name == "nt":
+        signal.signal(signal.SIGBREAK, signal.default_int_handler)
     try:
         main()
     except KeyboardInterrupt:

@@ -1,3 +1,4 @@
+import {translate} from './i18n'
 import {useEffect,useState} from 'react'
 import {useQuery,useQueryClient} from '@tanstack/react-query'
 
@@ -18,7 +19,7 @@ async function request(path:string,method='GET',body?:unknown){
   const response=await fetch('/api/v1'+path,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body)})
   if(!response.ok){
     const data=await response.json().catch(()=>({}))
-    throw new ApiError(typeof data.detail==='string'?data.detail:'Request failed ('+response.status+').',response.status)
+    throw new ApiError(typeof data.detail==='string'?data.detail:translate('request_error',{status:response.status}),response.status)
   }
   return response
 }

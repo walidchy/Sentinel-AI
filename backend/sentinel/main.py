@@ -5,7 +5,6 @@ import os
 import secrets
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
-from collections import Counter
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
@@ -13,7 +12,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from reportlab.pdfgen.canvas import Canvas
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import Integer, delete, func, or_, select, text
+from sqlalchemy import Integer, func, or_, select, text
+from sqlalchemy.exc import OperationalError
 
 from . import operations, live
 from . import artifacts, auth, feedback, ml, studio, workspaces
@@ -91,6 +91,29 @@ app.include_router(feedback.router)
 app.include_router(workspaces.router)
 
 
+body_slots = asyncio.Semaphore(8)
+
+
+async def read_body(request, limit):
+    if request.headers.get("content-encoding", "identity").lower() != "identity":
+        return JSONResponse(
+            {"detail": "Compressed request bodies are unsupported."}, 415
+        )
+    raw = bytearray()
+    try:
+        async with asyncio.timeout(12):
+            async for chunk in request.stream():
+                if len(raw) + len(chunk) > limit:
+                    return JSONResponse(
+                        {"detail": "Request exceeds the size limit."}, 413
+                    )
+                raw.extend(chunk)
+    except TimeoutError:
+        return JSONResponse({"detail": "Request body timed out."}, 408)
+    request._body = bytes(raw)
+    return None
+
+
 @app.middleware("http")
 async def protect(request, call_next):
     request_id = secrets.token_hex(12)
@@ -98,22 +121,27 @@ async def protect(request, call_next):
     expected = os.getenv(
         "FRONTEND_ORIGIN", "http://127.0.0.1:" + os.getenv("FRONTEND_PORT", "5173")
     )
+    request.state.correlation_id = request_id
+    response = None
     if (
         request.method not in {"GET", "HEAD", "OPTIONS"}
         and origin
         and origin != expected
     ):
-        return JSONResponse({"detail": "Request origin denied."}, 403)
-    if request.method in {"POST", "PUT", "PATCH"}:
+        response = JSONResponse({"detail": "Request origin denied."}, 403)
+    elif request.method in {"POST", "PUT", "PATCH"}:
         limit = 4_000_000 if request.url.path.endswith("/datasets/import") else 262144
-        raw = bytearray()
-        async for chunk in request.stream():
-            if len(raw) + len(chunk) > limit:
-                return JSONResponse({"detail": "Request exceeds the size limit."}, 413)
-            raw.extend(chunk)
-        request._body = bytes(raw)
-    request.state.correlation_id = request_id
-    response = await call_next(request)
+        if body_slots.locked():
+            response = JSONResponse(
+                {"detail": "Too many active requests. Try again later."}, 503
+            )
+        else:
+            async with body_slots:
+                response = await read_body(request, limit)
+                if response is None:
+                    response = await call_next(request)
+    if response is None:
+        response = await call_next(request)
     response.headers.update(
         {
             "X-Request-ID": request_id,
@@ -138,6 +166,11 @@ async def invalid(_, exc):
         },
         422,
     )
+
+
+@app.exception_handler(OperationalError)
+async def database_unavailable(_, exc):
+    return JSONResponse({"detail": "Database unavailable."}, 503)
 
 
 @app.get(PREFIX + "/health")
@@ -218,6 +251,8 @@ def manage_application(ident: str, operation: str, c=Depends(context)):
         key = "sntl_" + secrets.token_urlsafe(32)
         a.key_hash = digest(key, "integration")
         result["credential"] = key
+    elif operation == "restore" and a.archived:
+        a.archived = False
     elif operation in ("revoke", "archive"):
         a.key_hash = None
         a.archived = a.archived or operation == "archive"
@@ -571,41 +606,56 @@ def summaries(c, app_id, days):
             func.avg(sub.c.duration_ms),
         )
     ).one()
-    day = func.substr(sub.c.timestamp, 1, 10).label("utc_day")
+    bucket = func.substr(sub.c.timestamp, 1, 13 if days == 1 else 10).label(
+        "utc_bucket"
+    )
     grouped = c.db.execute(
-        select(day, func.count()).group_by("utc_day").order_by("utc_day")
+        select(bucket, func.count()).group_by("utc_bucket").order_by("utc_bucket")
     )
-    query = select(Record).where(
-        Record.workspace == c.ws.id, Record.created >= since(days)
-    )
+    criteria = [Record.workspace == c.ws.id, Record.created >= since(days)]
     if app_id:
-        query = query.where(Record.app_id == app_id)
-    alerts = list(
-        c.db.scalars(
-            query.where(Record.kind == "alerts").order_by(Record.created.desc())
-        )
+        criteria.append(Record.app_id == app_id)
+    severity = Record.data["severity"].as_string()
+    severities = c.db.execute(
+        select(severity, func.count())
+        .where(*criteria, Record.kind == "alerts")
+        .group_by(severity)
+    ).all()
+    states = dict(
+        c.db.execute(
+            select(Record.status, func.count())
+            .where(*criteria, Record.kind == "incidents")
+            .group_by(Record.status)
+        ).all()
     )
-    incidents = list(
-        c.db.scalars(
-            query.where(Record.kind == "incidents").order_by(Record.created.desc())
-        )
-    )
+
+    def recent(kind):
+        return [
+            {**fields(r), "severity": r.data.get("severity")}
+            for r in c.db.scalars(
+                select(Record)
+                .where(*criteria, Record.kind == kind)
+                .order_by(Record.created.desc())
+                .limit(8)
+            )
+        ]
+
     return {
         "events": stats[0],
         "failures": stats[1] or 0,
         "error_rate": (stats[2] or 0) / max(1, stats[0]),
         "mean_duration_ms": stats[3] or 0,
-        "alerts": len(alerts),
-        "incidents": sum(i.status not in ("resolved", "closed") for i in incidents),
-        "resolved_incidents": sum(
-            i.status in ("resolved", "closed") for i in incidents
+        "alerts": sum(count for _, count in severities),
+        "incidents": sum(
+            count
+            for state, count in states.items()
+            if state not in ("resolved", "closed")
         ),
-        "volume": [{"time": time, "count": count} for time, count in grouped],
-        "severity": [
-            {"name": name, "count": count}
-            for name, count in Counter(a.data["severity"] for a in alerts).items()
-        ],
-        "recent_alerts": [fields(a) for a in alerts[:8]],
+        "resolved_incidents": states.get("resolved", 0) + states.get("closed", 0),
+        "volume": [{"time": moment, "count": count} for moment, count in grouped],
+        "severity": [{"name": name, "count": count} for name, count in severities],
+        "recent_alerts": recent("alerts"),
+        "recent_incidents": recent("incidents"),
     }
 
 
@@ -735,9 +785,14 @@ def record_detail(kind: str, ident: str, c=Depends(context)):
     if kind == "audit" and c.role != "owner" and not c.demo:
         raise HTTPException(403, "Workspace owner access required.")
     item = studio.scoped(c, kind, ident)
-    return fields(item) | {
-        "data": {k: v for k, v in item.data.items() if k != "signature"}
-    }
+    response = record_payload(item)
+    if kind == "incidents":
+        response["data"].update(
+            operations.incident_summary(
+                operations.linked_alerts(c, item.data.get("alerts", []))
+            )
+        )
+    return response
 
 
 @app.post(PREFIX + "/applications/{ident}/rules", status_code=201)
@@ -774,8 +829,8 @@ def review_alert(ident: str, form: Review, c=Depends(context)):
     c.require("owner", "analyst")
     item = studio.scoped(c, "alerts", ident, True)
     if form.assignee is not None:
-        operations.validate_assignee(c, form.assignee)
-        item.data = {**item.data, "assignee": form.assignee}
+        name = operations.validate_assignee(c, form.assignee)
+        item.data = {**item.data, "assignee": form.assignee, "assignee_name": name}
     item.status = form.status
     item.data = {**item.data, "timeline": timeline(item, c, form.status, form.note)}
     if form.feedback:
@@ -797,6 +852,7 @@ def review_alert(ident: str, form: Review, c=Depends(context)):
 @app.post(PREFIX + "/incidents", status_code=201)
 def new_incident(form: IncidentForm, c=Depends(context)):
     c.require("owner", "analyst")
+    assignee_name = operations.validate_assignee(c, form.assignee)
     related = [
         studio.scoped(c, "alerts", ident) for ident in dict.fromkeys(form.alerts)
     ]
@@ -804,6 +860,7 @@ def new_incident(form: IncidentForm, c=Depends(context)):
         "alerts": [r.id for r in related],
         "description": form.description,
         "assignee": form.assignee,
+        "assignee_name": assignee_name,
         "severity": max(related, key=lambda r: r.data["risk"]).data["severity"],
         "timeline": [
             {"at": now(), "actor": c.name, "status": "open", "note": form.description}
@@ -833,11 +890,13 @@ def update_incident(ident: str, form: IncidentUpdate, c=Depends(context)):
     if form.status != item.status and form.status not in allowed[item.status]:
         raise HTTPException(409, "Invalid incident status transition.")
     item.status = form.status
-    item.data = {
-        **item.data,
-        "assignee": form.assignee,
-        "timeline": timeline(item, c, form.status, form.note),
-    }
+    data = {**item.data, "timeline": timeline(item, c, form.status, form.note)}
+    if form.assignee is not None:
+        assignee_name = operations.validate_assignee(c, form.assignee)
+        data.update(assignee=form.assignee, assignee_name=assignee_name)
+    if form.status in ("resolved", "closed"):
+        data["resolution"] = form.note
+    item.data = data
     c.audit("Incident updated", ident)
     c.db.commit()
     return fields(item)
@@ -868,19 +927,28 @@ def new_report(form: ReportForm, c=Depends(context)):
 
 
 @app.get(PREFIX + "/reports/{ident}/{format}")
-def export_report(ident: str, format: str, c=Depends(context)):
+def export_report(
+    ident: str, format: str, lang: Literal["en", "fr"] = "en", c=Depends(context)
+):
     r = studio.scoped(c, "reports", ident)
     c.require("owner", "analyst")
     stats = r.data["metrics"]
+
+    def label(en, fr):
+        return fr if lang == "fr" else en
+
     rows = [
-        ("Report", r.name),
-        ("From", r.data["start"]),
-        ("To", r.data["end"]),
-        ("Events", stats["events"]),
-        ("Alerts", stats["alerts"]),
-        ("Open incidents", stats["incidents"]),
-        ("Authentication failures", stats["failures"]),
-        ("Findings", r.data["findings"]),
+        (label("Report", "Rapport"), r.name),
+        (label("From", "Du"), r.data["start"]),
+        (label("To", "Au"), r.data["end"]),
+        (label("Events", "Événements"), stats["events"]),
+        (label("Alerts", "Alertes"), stats["alerts"]),
+        (label("Open incidents", "Incidents ouverts"), stats["incidents"]),
+        (
+            label("Authentication failures", "Échecs d’authentification"),
+            stats["failures"],
+        ),
+        (label("Findings", "Conclusions"), r.data["findings"]),
     ]
     if format == "csv":
         payload = sheet(rows)
@@ -889,13 +957,23 @@ def export_report(ident: str, format: str, c=Depends(context)):
 
         stream = io.BytesIO()
         pdf = Canvas(stream)
-        pdf.setTitle("Sentinel AI Security Report")
+        pdf.setTitle(
+            label("Sentinel AI Security Report", "Rapport de sécurité Sentinel AI")
+        )
         pdf.setFont("Helvetica-Bold", 20)
-        pdf.drawString(48, 780, "Sentinel AI | Security Report")
+        pdf.drawString(
+            48,
+            780,
+            label("Sentinel AI | Security report", "Sentinel AI | Rapport de sécurité"),
+        )
         pdf.setFont("Helvetica", 11)
         y = 745
-        for label, value in rows:
-            for line in textwrap.wrap(label + " — " + str(value), 96):
+        for title, value in rows:
+            for line in textwrap.wrap(title + " — " + str(value), 96):
+                if y < 48:
+                    pdf.showPage()
+                    pdf.setFont("Helvetica", 11)
+                    y = 782
                 pdf.drawString(48, y, line)
                 y -= 18
         pdf.save()
@@ -927,18 +1005,11 @@ def retention(
     days: int = Query(90, ge=1, le=366), purge: bool = False, c=Depends(context)
 ):
     c.require("owner")
+    c.db.refresh(c.ws, with_for_update=True)
     c.ws.retention = days
-    n = 0
-    if purge:
-        for a in c.db.scalars(
-            select(Application)
-            .where(Application.workspace == c.ws.id)
-            .with_for_update()
-        ):
-            n += c.db.execute(
-                delete(Event).where(Event.app_id == a.id, Event.timestamp < since(days))
-            ).rowcount
-            a.count = c.db.scalar(select(func.count()).where(Event.app_id == a.id))
-    c.audit("Retention updated", {"days": days, "events_removed": n})
+    counts = (
+        operations.purge_expired(c.db, c.ws, 2000) if purge else {"events_removed": 0}
+    )
+    c.audit("Retention updated", {"days": days, **counts})
     c.db.commit()
-    return {"days": days, "events_removed": n}
+    return {"days": days, **counts}

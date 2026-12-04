@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from threading import Lock
 
 from argon2 import PasswordHasher
-from argon2.exceptions import VerificationError
+from argon2.exceptions import InvalidHashError, VerificationError
 from fastapi import Depends, HTTPException, Request, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -52,14 +52,16 @@ def throttle(key, maximum, seconds=60):
 def check_password(encoded, value):
     try:
         return hasher.verify(encoded, value)
-    except VerificationError:
+    except (VerificationError, InvalidHashError):
         return False
 
 
 def database(request: Request):
     demo = request.headers.get("x-sentinel-demo") == "1"
-    if demo and (demo_engine is None or request.method not in ("GET", "HEAD")):
+    if demo and request.method not in ("GET", "HEAD"):
         raise HTTPException(403, "Demo workspace is read-only.")
+    if demo and demo_engine is None:
+        raise HTTPException(503, "Demo has not been prepared.")
     with (Demo if demo else Main)() as db:
         yield db
 
