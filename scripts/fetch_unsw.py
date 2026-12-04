@@ -2,22 +2,12 @@
 
 import argparse
 import hashlib
+import sys
 import urllib.request
 from pathlib import Path
 
-MIRROR = "https://huggingface.co/datasets/Mireu-Lab/UNSW-NB15/resolve/3eb02c4/"
-FILES = {
-    "training": (
-        "train.csv",
-        15380800,
-        "734fe6642edf758f7c94d7d9149426b49d202fe8e7bf0bef47392489c3c0a559",
-    ),
-    "testing": (
-        "test.csv",
-        32293018,
-        "bec7dd5ec88dc2a0ccc7a07879d338395ed7421750f675fd0339e07dfe0648fa",
-    ),
-}
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+from sentinel.unsw_source import MIRROR, PARTITIONS  # noqa: E402
 
 
 def sha256(path):
@@ -27,8 +17,9 @@ def sha256(path):
 
 def acquire(folder):
     folder.mkdir(parents=True, exist_ok=True)
-    for partition, (remote, expected_size, expected_hash) in FILES.items():
-        target = folder / f"UNSW_NB15_{partition}-set.csv"
+    for source in PARTITIONS.values():
+        remote, expected_size, expected_hash = source.remote, source.size, source.digest
+        target = folder / source.local
         if (
             not target.is_file()
             or target.stat().st_size != expected_size

@@ -84,6 +84,7 @@ class IncidentForm(Form):
 
 
 class Review(Form):
+    assignee: str | None = Field(default=None, max_length=40)
     status: Literal[
         "new", "acknowledged", "investigating", "resolved", "dismissed", "reopened"
     ]
@@ -128,6 +129,8 @@ class Training(Form):
         "decision_tree",
         "logistic_regression",
         "dbscan",
+        "extra_trees",
+        "validated_hybrid",
     ]
     features: list[str] | None = Field(default=None, max_length=32)
     params: dict[str, float | int | str] = Field(default_factory=dict, max_length=15)

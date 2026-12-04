@@ -68,6 +68,25 @@ def make_dataset(db, app, name, events, width, source, duplicates=0):
             for j, b in enumerate(eligible)
             if i < j
         }
+    histograms = {}
+    for feature, values in zip(ml.FEATURES, matrix.T):
+        frequencies, edges = np.histogram(values, bins=min(12, len(rows)))
+        histograms[feature] = [
+            {"low": float(edges[i]), "high": float(edges[i + 1]), "count": int(n)}
+            for i, n in enumerate(frequencies)
+        ]
+    db.scalar(select(Application.id).where(Application.id == app.id).with_for_update())
+    previous = db.scalar(
+        select(Record)
+        .where(
+            Record.workspace == app.workspace,
+            Record.kind == "datasets",
+            Record.app_id == app.id,
+            Record.name == name,
+        )
+        .order_by(Record.created.desc())
+        .limit(1)
+    )
     counts = dict(Counter(r.get("label") or "unlabeled" for r in rows))
     item = record(
         db,
@@ -77,7 +96,9 @@ def make_dataset(db, app, name, events, width, source, duplicates=0):
         {
             "source": source,
             "pipeline": "application",
-            "version": 1,
+            "version": int(previous.data.get("version", 1)) + 1 if previous else 1,
+            "previous_version_id": previous.id if previous else None,
+            "histograms": histograms,
             "features": list(ml.FEATURES),
             "window_seconds": width,
             "windows": len(rows),
@@ -192,11 +213,26 @@ def import_data(ident: str, form: ImportForm, c=Depends(context)):
     return fields(ds)
 
 
-def fit(db, dataset, form):
+def fit(db, dataset, form, progress=None):
     rows = db.get(DatasetRows, dataset.id).rows
     threads = max(1, min(4, int(os.getenv("ML_THREADS", "1"))))
     process = psutil.Process()
     rss = process.memory_info().rss
+    options = {}
+    if form.algorithm == "validated_hybrid":
+        rules = db.scalars(
+            select(Record).where(
+                Record.app_id == dataset.app_id, Record.kind == "rules"
+            )
+        )
+        options["rule_thresholds"] = [
+            {"feature": rule.data["feature"], "threshold": rule.data["threshold"]}
+            for rule in rules
+            if rule.data.get("enabled")
+            and rule.data["window_seconds"] == dataset.data["window_seconds"]
+        ]
+    if progress:
+        progress("Fitting and evaluating")
     artifact, metrics = ml.train(
         rows,
         form.algorithm,
@@ -205,7 +241,10 @@ def fit(db, dataset, form):
         test_fraction=form.test_fraction,
         seed=form.seed,
         threads=threads,
+        **options,
     )
+    if progress:
+        progress("Saving signed model")
     metrics["rss_before_bytes"] = rss
     metrics["rss_after_bytes"] = process.memory_info().rss
     m = record(
@@ -241,8 +280,17 @@ def run_job(job_id):
             db.commit()
             ds = db.get(Record, job.data["dataset"])
             try:
-                model = fit(db, ds, Training(**job.data))
-                db.refresh(job)
+
+                def stage(name):
+                    with Main() as tracking:
+                        current = tracking.get(Record, job_id, with_for_update=True)
+                        if current.status == "cancel requested":
+                            raise InterruptedError("Training cancelled")
+                        current.data = {**current.data, "stage": name}
+                        tracking.commit()
+
+                model = fit(db, ds, Training(**job.data), stage)
+                db.refresh(job, with_for_update=True)
                 if job.status == "cancel requested":
                     artifacts.location(model.id).unlink(missing_ok=True)
                     db.delete(model)
@@ -253,7 +301,9 @@ def run_job(job_id):
             except Exception as exc:
                 db.rollback()
                 job = db.get(Record, job_id)
-                job.status = "failed"
+                job.status = (
+                    "cancelled" if isinstance(exc, InterruptedError) else "failed"
+                )
                 job.data = {
                     **job.data,
                     "error": str(exc)[:220]

@@ -2,7 +2,7 @@ import {useState} from 'react'
 import {Link} from 'react-router-dom'
 import {Activity,Boxes,Folder,ShieldAlert} from 'lucide-react'
 import {Area,AreaChart,ResponsiveContainer,Tooltip,XAxis,YAxis} from 'recharts'
-import {api,useData} from './api'
+import {api,download,useData,useEventStream} from './api'
 import {Action,Alert,AppSelect,Badge,Empty,Head,Modal,Select,Table,Values,num,pct,time,type App,type Event,type Me} from './ui'
 import {Studio,Features} from './Studio'
 import Settings from './Settings'
@@ -41,19 +41,33 @@ function Applications({apps,me}:{apps:App[],me:Me}){
 }
 
 function Events({apps,me}:{apps:App[],me:Me}){
-  const [filters,set]=useState({app_id:'',q:'',status:'',days:'7',source:'',severity:'',min_duration:''})
+  const [filters,set]=useState({app_id:'',q:'',status:'',days:'7',source:'',severity:'',min_duration:'',start:'',end:'',event_type:''})
   const [page,setPage]=useState(1)
   const [live,setLive]=useState(true)
   const [detail,setDetail]=useState<Event>()
+  const connected=useEventStream(live)
+  const storageKey='sentinel-event-filters-'+me.workspace_id+'-'+me.name
+  const [saved,setSaved]=useState(()=>localStorage.getItem(storageKey)||'')
   const params=new URLSearchParams(Object.fromEntries(Object.entries(filters).filter(([,v])=>v)))
-  const query=useData<{items:Event[],more:boolean}>('/events?'+params+'&page='+page,live?5000:false)
+  for(const key of ['start','end'] as const)if(filters[key])params.set(key,new Date(filters[key]).toISOString())
+  const query=useData<{items:Event[],more:boolean}>('/events?'+params+'&page='+page,live&&!connected?5000:false)
   const change=(k:keyof typeof filters,v:string)=>{set({...filters,[k]:v});setPage(1)}
-  return <><Head title="Event explorer" description="Search sanitized telemetry and follow recent activity."><button className="btn" onClick={()=>setLive(!live)}>{live?'Pause live updates':'Resume live updates'}</button>{!me.demo&&['owner','analyst'].includes(me.role)&&<a className="btn" href={'/api/v1/exports/events.csv?'+params}>Export CSV</a>}</Head><section className="panel">
-    <div className="toolbar"><AppSelect optional apps={apps} value={filters.app_id} onChange={v=>change('app_id',v)}/><input aria-label="Route search" placeholder="Filter by route" value={filters.q} onChange={e=>change('q',e.target.value)}/><input aria-label="HTTP status" placeholder="HTTP status" type="number" onChange={e=>change('status',e.target.value)}/><select aria-label="Severity" onChange={e=>change('severity',e.target.value)}><option value="">All severities</option>{['info','medium','high'].map(v=><option key={v}>{v}</option>)}</select><select aria-label="Date range" value={filters.days} onChange={e=>change('days',e.target.value)}>{[1,7,30,90].map(v=><option key={v} value={v}>Last {v} days</option>)}</select></div>
-    <div className="toolbar"><input aria-label="Source identifier" placeholder="Pseudonymous source ID" onChange={e=>change('source',e.target.value)}/><input aria-label="Minimum duration" placeholder="Minimum duration (ms)" type="number" min={0} onChange={e=>change('min_duration',e.target.value)}/></div>
+  return <><Head title="Event explorer" description="Search sanitized telemetry and follow recent activity."><button className="btn" onClick={()=>setLive(!live)}>{live?'Pause live updates':'Resume live updates'}</button>{!me.demo&&['owner','analyst'].includes(me.role)&&<Action label="Export CSV" submit={()=>download('/exports/events.csv?'+params,'sentinel-events.csv')}/>}</Head><section className="panel">
+    <div className="toolbar"><AppSelect optional apps={apps} value={filters.app_id} onChange={v=>change('app_id',v)}/><input aria-label="Route search" placeholder="Filter by route" value={filters.q} onChange={e=>change('q',e.target.value)}/><input aria-label="HTTP status" placeholder="HTTP status" type="number" value={filters.status} onChange={e=>change('status',e.target.value)}/><select aria-label="Severity" value={filters.severity} onChange={e=>change('severity',e.target.value)}><option value="">All severities</option>{['info','medium','high'].map(v=><option key={v}>{v}</option>)}</select><select aria-label="Date range" value={filters.days} onChange={e=>change('days',e.target.value)}>{[1,7,30,90].map(v=><option key={v} value={v}>Last {v} days</option>)}</select></div>
+    <div className="toolbar"><input aria-label="Source identifier" placeholder="Pseudonymous source ID" value={filters.source} onChange={e=>change('source',e.target.value)}/><input aria-label="Minimum duration" placeholder="Minimum duration (ms)" type="number" min={0} value={filters.min_duration} onChange={e=>change('min_duration',e.target.value)}/></div>
+    <details className="more-filters"><summary>Time range and saved view</summary><div className="toolbar">
+      <label>From (local)<input type="datetime-local" value={filters.start} onChange={e=>change('start',e.target.value)}/></label>
+      <label>Through (local)<input type="datetime-local" value={filters.end} onChange={e=>change('end',e.target.value)}/></label>
+      <label>Event type<SelectType value={filters.event_type} change={v=>change('event_type',v)}/></label>
+      <button className="btn" onClick={()=>{const value=JSON.stringify(filters);localStorage.setItem(storageKey,value);setSaved(value)}}>Save current filters</button>
+      <button className="btn" disabled={!saved} onClick={()=>{try{set({...filters,...JSON.parse(saved)});setPage(1)}catch{setSaved('')}}}>Restore saved filters</button>
+    </div></details><small role="status">{live?(connected?'Live stream connected':'Polling every 5 seconds'):'Live updates paused'}</small>
     <Alert text={query.error?.message}/>{query.data?.items.length?<Table heads={['Time','Route','Response','Duration','Severity']}>{query.data.items.map(e=><tr key={e.id}><td>{time(e.timestamp)}</td><td><button className="text-button mono" onClick={()=>setDetail(e)}>{e.method} {e.route}</button></td><td>{e.status}</td><td>{num(e.duration_ms)} ms</td><td><Badge value={e.severity}/></td></tr>)}</Table>:<Empty/>}
     <div className="toolbar"><button className="btn" disabled={page<=1} onClick={()=>setPage(page-1)}>Previous</button><span>Page {page}</span><button className="btn" disabled={!query.data?.more} onClick={()=>setPage(page+1)}>Next</button></div></section>
     {detail&&<Modal title={detail.method+' '+detail.route} close={()=>setDetail(undefined)}><Values values={{...detail,timestamp:time(detail.timestamp)}}/></Modal>}</>
+}
+function SelectType({value,change}:{value:string,change:(v:string)=>void}){
+  return <select value={value} onChange={e=>change(e.target.value)}><option value="">Any event type</option>{['http','authentication','authorization','error'].map(v=><option key={v}>{v}</option>)}</select>
 }
 function Sources(){
   const q=useData<{source:string,events:number,first_seen:string,last_seen:string}[]>('/sources')

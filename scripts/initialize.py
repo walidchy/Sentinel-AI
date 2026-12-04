@@ -71,6 +71,9 @@ def initialize(seed_demo, network=False):
                 )
         if seed_demo:
             subprocess.run([sys.executable, "-m", "sentinel.demo"], env=env, check=True)
+            subprocess.run(
+                [sys.executable, "-m", "sentinel.experiment"], env=env, check=True
+            )
         if network:
             subprocess.run(
                 [

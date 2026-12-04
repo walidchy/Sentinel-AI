@@ -1,6 +1,6 @@
 import {useState} from 'react'
 import {Link} from 'react-router-dom'
-import {api,useData} from './api'
+import {api,download,useData} from './api'
 import {Action,Alert,AppSelect,Badge,Empty,Head,Json,Modal,Select,Table,Values,obj,pct,str,time,writable,type App,type Entry,type Event,type Me} from './ui'
 import {ModelDetails} from './Studio'
 
@@ -47,6 +47,10 @@ function Timeline({data}:{data:unknown}){
   const list=Array.isArray(data)?data:[]
   return <><h3>Activity timeline</h3>{list.length?<ol className="timeline">{list.map((v,i)=>{const x=obj(v);return <li key={i}><Badge value={x.status}/><p>{str(x.note)||'Status updated'}</p><small>{str(x.actor)} · {time(x.at)}</small></li>})}</ol>:<Empty text="No analyst activity recorded."/>}</>
 }
+function Assignee({value}:{value:string}){
+  const analysts=useData<{id:string,name:string}[]>('/analysts')
+  return <label>Assigned analyst<select name="assignee" defaultValue={value}><option value="">Unassigned</option>{analysts.data?.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+}
 function Details({r,kind,apps,me,close}:{r:Entry,kind:string,apps:App[],me:Me,close:()=>void}){
   const d=r.data
   const edit=writable(me)
@@ -54,10 +58,11 @@ function Details({r,kind,apps,me,close}:{r:Entry,kind:string,apps:App[],me:Me,cl
   if(kind==='rules')return edit?<RuleForm item={r} apps={apps} done={close}/>:<Values values={d}/>
   if(kind==='alerts')return <><p><Badge value={d.severity}/> <Badge value={r.status}/></p><p>{str(d.explanation??d.recommendation)}</p><Values values={{method:d.method,'Risk score':d.risk,'Observed value':d.observed,threshold:d.threshold,feedback:d.feedback}}/>
     {Array.isArray(d.evidence)&&<Json value={d.evidence}/>}<h3>Related events</h3>{Array.isArray(d.events)&&d.events.slice(0,8).map(id=><Evidence id={str(id)} key={str(id)}/>)}<Timeline data={d.timeline}/>
-    {edit&&<Action label="Save review" submit={f=>api('/alerts/'+r.id,'PATCH',{status:f.get('status'),feedback:f.get('feedback')||null,note:f.get('note')})}><label>Status<Select name="status" values={['new','acknowledged','investigating','resolved','dismissed','reopened']} current={r.status}/></label><label>Feedback<Select name="feedback" values={['','confirmed suspicious','benign','false positive','needs investigation','insufficient evidence']}/></label><label>Note<textarea name="note"/></label></Action>}</>
+    {edit&&<Action label="Save review" submit={f=>api('/alerts/'+r.id,'PATCH',{status:f.get('status'),assignee:f.get('assignee'),feedback:f.get('feedback')||null,note:f.get('note')})}><label>Status<Select name="status" values={['new','acknowledged','investigating','resolved','dismissed','reopened']} current={r.status}/></label><Assignee value={str(d.assignee)}/><label>Feedback<Select name="feedback" values={['','confirmed suspicious','benign','false positive','needs investigation','insufficient evidence']}/></label><label>Note<textarea name="note"/></label></Action>}</>
   if(kind==='incidents')return <><p>{str(d.description)}</p><Values values={{assignee:d.assignee,severity:d.severity,status:r.status,alerts:Array.isArray(d.alerts)?d.alerts.join(', '):''}}/><Timeline data={d.timeline}/>
+    {edit&&<Action label="Export incident PDF" submit={()=>download('/incidents/'+r.id+'/pdf','sentinel-incident.pdf')}/>}
     {edit&&<Action label="Record incident update" submit={f=>api('/incidents/'+r.id,'PATCH',Object.fromEntries(f))}><label>Status<Select name="status" values={['open','triaged','investigating','contained','resolved','closed','reopened']} current={r.status}/></label><label>Assignee<input name="assignee" defaultValue={str(d.assignee)}/></label><label>Finding or resolution note<textarea name="note" required/></label></Action>}</>
-  if(kind==='reports')return <><p>{str(d.findings)}</p><Values values={Object.fromEntries(Object.entries(obj(d.metrics)).filter(([,v])=>typeof v==='number'))}/>{edit&&<div className="toolbar"><a className="btn" href={'/api/v1/reports/'+r.id+'/pdf'}>Download PDF</a><a className="btn" href={'/api/v1/reports/'+r.id+'/csv'}>Download CSV</a></div>}</>
+  if(kind==='reports')return <><p>{str(d.findings)}</p><Values values={Object.fromEntries(Object.entries(obj(d.metrics)).filter(([,v])=>typeof v==='number'))}/>{edit&&<div className="toolbar">{['pdf','csv'].map(fmt=><Action key={fmt} label={'Download '+fmt.toUpperCase()} submit={()=>download('/reports/'+r.id+'/'+fmt,'sentinel-report.'+fmt)}/>)}</div>}</>
   return <><Json value={d}/>{kind==='jobs'&&edit&&['queued','running'].includes(r.status)&&<Action label="Request cancellation" submit={()=>api('/jobs/'+r.id+'/cancel','POST')}/>}
     {kind==='notifications'&&!me.demo&&r.status==='unread'&&<Action label="Mark as read" submit={()=>api('/notifications/'+r.id+'/read','POST')}/>}
     {kind==='datasets'&&me.role==='owner'&&<Action label="Delete dataset" submit={async()=>{if(window.confirm('Permanently delete this dataset?')){await api('/datasets/'+r.id,'DELETE');close()}}}/>}</>
@@ -71,14 +76,16 @@ export default function Records({page,apps,me}:{page:string,apps:App[],me:Me}){
   const [pipeline,setPipeline]=useState('')
   const q=useData<Entry[]>('/records/'+kind,['jobs','alerts','notifications'].includes(kind)?5000:false)
   const detail=q.data?.find(r=>r.id===id)
+  const [checked,setChecked]=useState<string[]>([])
   const models=kind==='models'
   const label:Record<string,string>={datasets:'Add dataset',rules:'Create rule',incidents:'Create incident',reports:'Generate report'}
   const data=q.data?.filter(r=>r.name.toLowerCase().includes(search.toLowerCase())&&(!pipeline||r.data.pipeline===pipeline))||[]
   return <><Head title={titles[page]} description={models?'Inspect measured experiments and their dataset provenance.':undefined}>{writable(me)&&label[page]&&<button className="btn primary" onClick={()=>setCreate(true)}>{label[page]}</button>}{models&&<Link className="btn" to="/console/studio">ML Studio</Link>}</Head>
     <section className="panel"><div className="toolbar"><input aria-label="Search records" placeholder={'Search '+titles[page].toLowerCase()} value={search} onChange={e=>setSearch(e.target.value)}/>{models&&<select aria-label="Detection pipeline" onChange={e=>setPipeline(e.target.value)}><option value="">All pipelines</option><option value="application">Application behavior</option><option value="network">Network benchmark</option></select>}</div>
+    {page==='alerts'&&writable(me)&&checked.length>0&&<Action label={'Acknowledge selected ('+checked.length+')'} submit={async()=>{await api('/alerts/acknowledge','POST',{ids:checked});setChecked([])}}/>}
     <Alert text={q.error?.message}/>{data.length?<Table heads={models?['Experiment','Pipeline','Status','F1','False-positive rate','Details']:['Name','Status','Application','Created','Details']}>{data.map(r=>{
       const m=obj(r.data.evaluation)
-      return <tr key={r.id}><td><button className="text-button" onClick={()=>setId(r.id)}>{r.name}</button>{models&&<small>{str(r.data.dataset_name)}</small>}</td>{models?<><td><Badge value={r.data.pipeline}/></td><td><Badge value={r.status}/></td><td>{pct(m.f1_macro??m.binary_f1)}</td><td>{pct(m.false_positive_rate)}</td></>:<><td><Badge value={r.status}/></td><td>{apps.find(a=>a.id===r.app_id)?.name||'Workspace'}</td><td>{time(r.created)}</td></>}
+      return <tr key={r.id}><td>{page==='alerts'&&writable(me)&&['new','reopened'].includes(r.status)&&<input type="checkbox" aria-label={'Select '+r.name} checked={checked.includes(r.id)} onChange={e=>setChecked(e.target.checked?[...checked,r.id].slice(0,100):checked.filter(id=>id!==r.id))}/>}<button className="text-button" onClick={()=>setId(r.id)}>{r.name}</button>{models&&<small>{str(r.data.dataset_name)}</small>}</td>{models?<><td><Badge value={r.data.pipeline}/></td><td><Badge value={r.status}/></td><td>{pct(m.f1_macro??m.binary_f1)}</td><td>{pct(m.false_positive_rate)}</td></>:<><td><Badge value={r.status}/></td><td>{apps.find(a=>a.id===r.app_id)?.name||'Workspace'}</td><td>{time(r.created)}</td></>}
       <td><button className="btn" aria-label={'Inspect '+r.name} onClick={()=>setId(r.id)}>Inspect</button></td></tr>
     })}</Table>:<Empty text={q.isPending?'Loading records…':'No matching records.'}/>}</section>
     {create&&<Modal title={label[page]} close={()=>setCreate(false)}><Create page={page} apps={apps} done={()=>setCreate(false)}/></Modal>}

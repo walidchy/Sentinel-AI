@@ -17,7 +17,7 @@ from .studio import fit, make_dataset
 NAMES = ("LifeOS Sandbox", "AutoSphere Sandbox", "Portfolio Sandbox")
 
 
-def synthetic(total=51000, seed=42, start=None):
+def synthetic(total=51000, seed=42, start=None, cohort=None):
     rng = Random(seed)
     start = start or datetime(2025, 6, 1, tzinfo=timezone.utc)
     routes = (
@@ -37,7 +37,26 @@ def synthetic(total=51000, seed=42, start=None):
             ["ordinary", "spike", "slow", "errors", "auth", "volume", "denied"],
             [74, 8, 4, 4, 4, 3, 3],
         )[0]
+        start_window = start + timedelta(minutes=(15 if cohort else 5) * window)
+        if cohort:
+            ordinary = [
+                "ordinary",
+                "spike",
+                "slow",
+                "errors",
+                "maintenance",
+                "password_reset",
+                "auth",
+                "volume",
+                "denied",
+            ]
+            mode = rng.choices(ordinary, [56, 9, 4, 4, 4, 4, 7, 6, 6])[0]
+            # A new mixture of volume and authorization activity is reserved for evaluation.
+            if cohort == "evaluation" and rng.random() < 0.025:
+                mode = "mixed_access"
+            hour = start_window.hour
         modes = {
+            "mixed_access": "authorization anomaly",
             "auth": "authentication anomaly",
             "volume": "resource abuse",
             "denied": "authorization anomaly",
@@ -47,9 +66,14 @@ def synthetic(total=51000, seed=42, start=None):
             if mode in ("spike", "volume")
             else 20 + 9 * math.sin((hour - 5) * math.pi / 12)
         )
+        if cohort:
+            mean *= (1, 1.25, 0.75)[app] * (0.8 if start_window.weekday() >= 5 else 1)
+            if mode == "maintenance":
+                mean *= 0.65
+            elif mode == "mixed_access":
+                mean *= 1.8
         count = min(remaining, max(4, int(rng.lognormvariate(math.log(mean), 0.42))))
         label = modes.get(mode, "normal")
-        start_window = start + timedelta(minutes=5 * window)
         failure_chance = (
             rng.uniform(0.22, 0.63) if mode == "auth" else rng.uniform(0.02, 0.20)
         )
@@ -59,15 +83,23 @@ def synthetic(total=51000, seed=42, start=None):
         deny_chance = (
             rng.uniform(0.12, 0.42) if mode == "denied" else rng.uniform(0.004, 0.08)
         )
+        if cohort:
+            if mode == "password_reset":
+                auth_chance, failure_chance = (
+                    rng.uniform(0.23, 0.5),
+                    rng.uniform(0.12, 0.42),
+                )
+            if mode == "mixed_access":
+                deny_chance = rng.uniform(0.09, 0.28)
         for index in range(count):
             auth = rng.random() < auth_chance
             denied = not auth and rng.random() < deny_chance
             failure = auth and rng.random() < failure_chance
             server_error = not (auth or denied) and rng.random() < (
-                0.24 if mode == "errors" else 0.025
+                0.24 if mode in ("errors", "maintenance") else 0.025
             )
             duration = rng.lognormvariate(
-                6.75 if mode == "slow" else 4.9 + 0.10 * app, 0.65
+                6.75 if mode in ("slow", "maintenance") else 4.9 + 0.10 * app, 0.65
             )
             route = (
                 routes[app]

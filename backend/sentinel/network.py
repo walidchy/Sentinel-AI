@@ -3,25 +3,27 @@
 import argparse
 import hashlib
 import json
+from dataclasses import asdict
 from pathlib import Path
 from time import perf_counter
 
 import numpy as np
 import pandas as pd
-import psutil
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import roc_auc_score, average_precision_score
-from sklearn.model_selection import GroupShuffleSplit, train_test_split
+from sklearn.metrics import precision_recall_curve, roc_curve
+from sklearn.model_selection import train_test_split
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.tree import DecisionTreeClassifier
 from threadpoolctl import threadpool_limits
 
 from . import artifacts, ml
+from .resources import measure
 from .db import Record, Workspace, record
+from .unsw_source import PARTITIONS
 from sqlalchemy import select
 
 CATEGORICAL = ["proto", "service", "state"]
@@ -67,15 +69,43 @@ NUMERIC = [
 FEATURES = NUMERIC + CATEGORICAL
 
 
-def partition(path):
-    data = pd.read_csv(path, usecols=["label", *FEATURES], nrows=200001)
-    if len(data) not in {82332, 175341} or not set(data.label.unique()).issubset(
-        {0, 1}
-    ):
+PROTOCOL = "unsw-publisher-roles-v2"
+RAW_COLUMNS = set(FEATURES) | {"id", "attack_cat", "label", "stcpb", "dtcpb"}
+
+
+def partition(folder, role):
+    source = PARTITIONS[role]
+    path = folder / source.local
+    if path.stat().st_size != source.size or checksum(path) != source.digest:
+        raise ValueError(f"The {role} CSV differs from the pinned source bytes.")
+    data = pd.read_csv(path, nrows=sum(source.counts) + 1)
+    if set(data.columns) != RAW_COLUMNS or len(data) != sum(source.counts):
+        raise ValueError("Unexpected network-flow schema or record count.")
+    counts = data.label.value_counts().to_dict()
+    if counts != dict(enumerate(source.counts)):
         raise ValueError(
-            "Expected an intact UNSW-NB15 official partition with binary labels."
+            "The binary class profile does not match the published partition."
         )
-    return normalize(data)
+    audit = {
+        **asdict(source),
+        "rows": len(data),
+        "columns": data.columns.tolist(),
+        "types": data.dtypes.astype(str).to_dict(),
+        "binary_counts": {str(k): int(v) for k, v in counts.items()},
+        "category_counts": data.attack_cat.value_counts().to_dict(),
+        "exact_duplicate_rows": int(data.duplicated().sum()),
+        "duplicate_rows_excluding_id": int(data.drop(columns="id").duplicated().sum()),
+    }
+    data = normalize(data[FEATURES + ["label"]].copy())
+    keys = pd.util.hash_pandas_object(data[FEATURES], index=False)
+    audit.update(
+        duplicate_predictor_rows=int(keys.duplicated().sum()),
+        conflicting_predictor_groups=int(
+            (data.label.groupby(keys).nunique() > 1).sum()
+        ),
+        missing_predictors=data[FEATURES].isna().sum().to_dict(),
+    )
+    return data, keys, audit
 
 
 def normalize(data):
@@ -94,41 +124,28 @@ def checksum(path):
 
 
 def run(folder, max_train=50000, seed=42):
-    paths = [folder / f"UNSW_NB15_{split}-set.csv" for split in ("training", "testing")]
-    train, test = (partition(p) for p in paths)
-    test_hash = pd.util.hash_pandas_object(test[FEATURES], index=False)
-    train_hash = pd.util.hash_pandas_object(train[FEATURES], index=False)
-    overlap = train_hash.isin(test_hash)
-    pool = train.loc[~overlap & ~train_hash.duplicated()]
+    train, train_hash, dev_audit = partition(folder, "development")
+    pool = train.loc[~train_hash.duplicated()]
     if len(pool) > max_train:
         pool, _ = train_test_split(
             pool, train_size=max_train, random_state=seed, stratify=pool.label
         )
-    groups = pd.util.hash_pandas_object(pool[FEATURES], index=False)
-    fit_idx, val_idx = next(
-        GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=seed).split(
-            pool, groups=groups
-        )
+    fit, val = train_test_split(
+        pool, test_size=0.2, random_state=seed, stratify=pool.label
     )
-    fit, val = pool.iloc[fit_idx], pool.iloc[val_idx]
+    features_hash = train_hash.loc[pool.index]
     summary = {
-        "source": "UNSW-NB15 published flow partitions",
-        "file_rows": {"train": len(train), "test": len(test)},
-        "sha256": {p.name: checksum(p) for p in paths},
-        "removed_exact_train_test_matches": int(overlap.sum()),
-        "test_duplicate_predictors": int(test_hash.duplicated().sum()),
-        "training_class_counts": {
-            str(k): int(v) for k, v in fit.label.value_counts().items()
-        },
-        "test_class_counts": {
-            str(k): int(v) for k, v in test.label.value_counts().items()
-        },
-        "missing_fit": {k: int(v) for k, v in fit[FEATURES].isna().sum().items()},
-        "features": FEATURES,
+        "protocol": PROTOCOL,
+        "sample_limit": max_train,
         "seed": seed,
+        "features": FEATURES,
         "fit_rows": len(fit),
         "validation_rows": len(val),
-        "evaluation_method": "Published test CSV in full. Separate grouped validation inside the published training CSV.",
+        "training_class_counts": fit.label.value_counts().to_dict(),
+        "development": dev_audit,
+        "file_rows": {"train": len(train)},
+        "sha256": {p.local: p.digest for p in PARTITIONS.values()},
+        "evaluation_method": "Select on stratified validation within 175,341 development flows using balanced error at 0.5. Evaluate the frozen winner on 82,332 published evaluation flows.",
     }
     algorithms = {
         "logistic_regression": LogisticRegression(
@@ -170,39 +187,19 @@ def run(folder, max_train=50000, seed=42):
                 sparse_threshold=1,
             )
             pipe = make_pipeline(processor, estimator)
-            process = psutil.Process()
-            before = process.memory_info().rss
-            started = perf_counter()
-            pipe.fit(fit[FEATURES], fit.label)
-            training_seconds = perf_counter() - started
-            started = perf_counter()
-            scores = pipe.predict_proba(test[FEATURES])[:, 1]
-            latency = (perf_counter() - started) * 1000 / len(test)
-            predicted = scores >= 0.5
+            with measure() as resources:
+                pipe.fit(fit[FEATURES], fit.label)
             validation = pipe.predict_proba(val[FEATURES])[:, 1]
             evaluation = {
-                **ml._rates(test.label, predicted, scores),
+                **ml._rates(val.label, validation >= 0.5, validation),
                 "validation": ml._rates(val.label, validation >= 0.5, validation),
-                "training_seconds": training_seconds,
-                "inference_ms_per_flow": latency,
-                "rss_before_bytes": before,
-                "rss_after_bytes": process.memory_info().rss,
-                "roc_auc": float(roc_auc_score(test.label, scores)),
-                "average_precision": float(average_precision_score(test.label, scores)),
+                **resources,
                 "classes": ["normal", "intrusion"],
                 "hyperparameters": estimator.get_params(),
                 "deployable": False,
+                "evaluation_split": "development validation",
             }
             evaluation["confusion_matrix"] = evaluation["binary_confusion_matrix"]
-            evaluation["false_positive_examples"] = (
-                test.loc[
-                    (test.label == 0) & predicted,
-                    ["proto", "service", "state", "dur", "spkts", "dpkts"],
-                ]
-                .fillna("")
-                .head(12)
-                .to_dict("records")
-            )
             if hasattr(estimator, "feature_importances_"):
                 evaluation["global_feature_importance"] = dict(
                     zip(
@@ -211,6 +208,57 @@ def run(folder, max_train=50000, seed=42):
                     )
                 )
             results.append((name, pipe, evaluation))
+    name, winner, metrics = min(
+        results,
+        key=lambda row: row[2]["false_positive_rate"] + row[2]["false_negative_rate"],
+    )
+    summary["selected_algorithm"] = name
+    test, test_hash, audit = partition(folder, "evaluation")
+    summary.update(
+        evaluation_partition=audit,
+        test_class_counts=audit["binary_counts"],
+        cross_partition_predictor_matches=int(test_hash.isin(train_hash).sum()),
+    )
+    summary["file_rows"]["test"] = len(test)
+    with threadpool_limits(limits=1):
+        start = perf_counter()
+        scores = winner.predict_proba(test[FEATURES])[:, 1]
+        latency = 1000 * (perf_counter() - start) / len(test)
+    flags = scores >= 0.5
+    truth = test.label.to_numpy(dtype=bool)
+    metrics.update(
+        ml._rates(truth, flags, scores),
+        evaluation_split="full published evaluation",
+        inference_ms_per_flow=latency,
+        evaluation_windows=len(test),
+    )
+    metrics["confusion_matrix"] = metrics["binary_confusion_matrix"]
+    prec, rec, _ = precision_recall_curve(truth, scores)
+    fpr, tpr, _ = roc_curve(truth, scores)
+    metrics["pr_curve"] = ml._curve(rec, prec, "recall", "precision")
+    metrics["roc_curve"] = ml._curve(fpr, tpr, "fpr", "tpr")
+    for key, mask in [
+        ("false_positive_examples", ~truth & flags),
+        ("false_negative_examples", truth & ~flags),
+    ]:
+        metrics[key] = (
+            test.loc[mask, ["proto", "service", "state", "dur", "spkts", "dpkts"]]
+            .fillna("")
+            .head(10)
+            .to_dict("records")
+        )
+    # Replay the exact legacy 50k sampling step to exclude all its fit/validation vectors.
+    legacy_pool = test.loc[~test_hash.isin(train_hash) & ~test_hash.duplicated()]
+    legacy, _ = train_test_split(
+        legacy_pool, train_size=50000, random_state=42, stratify=legacy_pool.label
+    )
+    unseen = (
+        ~test_hash.isin(features_hash) & ~test_hash.isin(test_hash.loc[legacy.index])
+    ).to_numpy()
+    metrics["unseen_by_both_development_pools"] = {
+        "rows": int(unseen.sum()),
+        **ml._rates(truth[unseen], flags[unseen], scores[unseen]),
+    }
     return summary, results
 
 
@@ -226,7 +274,14 @@ def publish(summary, results):
             raise RuntimeError(
                 "Prepare the demo workspace before importing benchmarks."
             )
-        version = next(iter(summary["sha256"].values()))[:12]
+        version = PROTOCOL
+        for old in db.scalars(
+            select(Record).where(
+                Record.workspace == workspace.id, Record.kind == "models"
+            )
+        ):
+            if old.data.get("pipeline") == "network" and old.status != "archived":
+                old.status = "archived"
         ds = record(
             db,
             workspace.id,
@@ -311,7 +366,8 @@ def score(path):
             (
                 r
                 for r in db.scalars(q)
-                if r.data.get("pipeline") == "network"
+                if r.status != "archived"
+                and r.data.get("pipeline") == "network"
                 and r.data.get("validation_selection")
             ),
             None,
@@ -349,6 +405,21 @@ if __name__ == "__main__":
     if args.score:
         print(json.dumps(score(args.folder)))
     else:
-        summary, results = run(args.folder, args.max_train)
-        manifest = publish(summary, results)
-        print(json.dumps({"dataset": summary, "models": manifest}, allow_nan=False))
+        from .db import Demo
+
+        with Demo() as db:
+            exists = any(
+                d.data.get("protocol") == PROTOCOL
+                and d.data.get("sample_limit") == args.max_train
+                for d in db.scalars(
+                    select(Record).where(
+                        Record.workspace == "synthetic-demo", Record.kind == "datasets"
+                    )
+                )
+            )
+        if exists:
+            print("Corrected benchmark already registered.")
+        else:
+            summary, results = run(args.folder, args.max_train)
+            manifest = publish(summary, results)
+            print(json.dumps({"dataset": summary, "models": manifest}, allow_nan=False))

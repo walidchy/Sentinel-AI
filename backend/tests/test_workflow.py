@@ -63,6 +63,31 @@ def test_owner_to_model_to_incident_report(environment):
     ).json()["duplicates"] == len(batch)
     observed = client.get("/api/v1/events").json()["items"]
     assert all(e["route"] == "/api/v1/orders/{id}" for e in observed)
+    interval = {
+        "start": start.isoformat(),
+        "end": start.isoformat(),
+        "event_type": "http",
+    }
+    assert len(client.get("/api/v1/events", params=interval).json()["items"]) == 1
+    assert (
+        len(client.get("/api/v1/exports/events.csv", params=interval).text.splitlines())
+        == 2
+    )
+    assert (
+        client.get(
+            "/api/v1/events",
+            params={"start": current.isoformat(), "end": start.isoformat()},
+        ).status_code
+        == 422
+    )
+    version = client.get("/api/v1/operations/preferences").json()
+    assert (
+        client.put(
+            "/api/v1/operations/preferences",
+            json={**version, "quiet_start_utc": 22, "quiet_end_utc": 7},
+        ).status_code
+        == 200
+    )
     rejected = {**batch[0], "authorization": "sensitive"}
     response = client.post("/api/v1/ingest/events", json=rejected, headers=headers)
     assert response.status_code == 422 and "sensitive" not in response.text
@@ -102,13 +127,37 @@ def test_owner_to_model_to_incident_report(environment):
     )
     alerts = client.get("/api/v1/records/alerts").json()
     ids = [alert["id"] for alert in alerts if alert["data"]["method"] == "rule"]
+    assert (
+        client.post(
+            "/api/v1/alerts/acknowledge", json={"ids": [ids[0], "unknown"]}
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post("/api/v1/alerts/acknowledge", json={"ids": ids}).json()[
+            "acknowledged"
+        ]
+        == 1
+    )
+    analyst = client.get("/api/v1/analysts").json()[0]["id"]
+    assert (
+        client.patch(
+            "/api/v1/alerts/" + ids[0],
+            json={"assignee": "unknown", "status": "acknowledged"},
+        ).status_code
+        == 422
+    )
     assert len(ids) == 1
     assert any(alert["data"]["method"] == "model" for alert in alerts)
     alert = ids[0]
     assert (
         client.patch(
             f"/api/v1/alerts/{alert}",
-            json={"status": "acknowledged", "feedback": "needs investigation"},
+            json={
+                "status": "acknowledged",
+                "feedback": "needs investigation",
+                "assignee": analyst,
+            },
         ).status_code
         == 200
     )
@@ -122,6 +171,9 @@ def test_owner_to_model_to_incident_report(environment):
         ).status_code
         == 200
     )
+    assert client.get(
+        "/api/v1/incidents/" + incident["id"] + "/pdf"
+    ).content.startswith(b"%PDF")
     report = client.post(
         "/api/v1/reports", json={"name": "Investigation overview"}
     ).json()
@@ -144,6 +196,10 @@ def test_owner_to_model_to_incident_report(environment):
     owner.update(email="second@example.test", workspace="Other workspace")
     assert client.post("/api/v1/auth/register", json=owner).status_code == 201
     assert client.get("/api/v1/applications").json() == []
+    assert client.get("/api/v1/incidents/" + incident["id"] + "/pdf").status_code == 404
+    assert (
+        client.post("/api/v1/alerts/acknowledge", json={"ids": ids}).status_code == 404
+    )
     assert client.get("/api/v1/reports/" + report["id"] + "/csv").status_code == 404
     assert client.post("/api/v1/models/" + model + "/activate").status_code == 404
     assert (

@@ -5,6 +5,7 @@ from time import perf_counter
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from .operations import allows_notification
 from . import artifacts, ml
 from .db import Event, Record, fields, record
 from .schemas import clean_route
@@ -100,6 +101,42 @@ def ingest(db, app, batch, detect=True):
     return {"accepted": len(added), "duplicates": len(rows) - len(added)}
 
 
+def drift_snapshot(model, artifact, window, prediction):
+    """Summarize the latest 100 distinct scored windows. Replace updates to partial windows."""
+    baseline = artifact["baseline"]
+    outside = sum(
+        not low <= window[feature] <= high
+        for feature, low, high in zip(
+            artifact["features"], baseline["p05"], baseline["p95"]
+        )
+    )
+    recent = dict(model.data.get("recent_windows", {}))
+    recent[window["window_start"]] = [
+        outside / len(artifact["features"]),
+        int(prediction["flagged"]),
+    ]
+    recent = dict(sorted(recent.items())[-100:])
+    n = len(recent)
+    outside_rate = sum(v[0] for v in recent.values()) / n
+    flag_rate = sum(v[1] for v in recent.values()) / n
+    reference = model.data["evaluation"].get("flagged_fraction")
+    warnings = []
+    if n >= 30 and outside_rate > 0.3:
+        warnings.append("Feature distribution shift")
+    if n >= 30 and reference is not None and abs(flag_rate - reference) > 0.15:
+        warnings.append("Model flag-rate shift")
+    return {
+        "recent_windows": recent,
+        "monitoring": {
+            "sample_windows": n,
+            "mean_outside_training_interval": outside_rate,
+            "flag_rate": flag_rate,
+            "evaluation_flag_rate": reference,
+            "warnings": warnings,
+        },
+    }
+
+
 def evaluate(db, app, stamps):
     rules = list(
         db.scalars(
@@ -174,13 +211,13 @@ def evaluate(db, app, stamps):
                     )
             if model and model.data["window_seconds"] == size:
                 t = perf_counter()
-                prediction = ml.predict(
-                    artifacts.load(model.id, model.data["signature"]), [row]
-                )[0]
+                artifact = artifacts.load(model.id, model.data["signature"])
+                prediction = ml.predict(artifact, [row])[0]
                 latency = (perf_counter() - t) * 1000
                 previous = model.data.get("predictions", 0)
                 model.data = {
                     **model.data,
+                    **drift_snapshot(model, artifact, row, prediction),
                     "predictions": previous + 1,
                     "last_inference_ms": latency,
                     "flagged": model.data.get("flagged", 0)
@@ -253,7 +290,7 @@ def alert(db, app, name, detector, stamp, details, severity, ids, cooldown):
         app.id,
         "new",
     )
-    if severity in ("high", "critical"):
+    if allows_notification(db, app.workspace, severity):
         record(
             db,
             app.workspace,

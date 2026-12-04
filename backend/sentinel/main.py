@@ -1,3 +1,4 @@
+import asyncio
 import csv
 import io
 import os
@@ -11,8 +12,10 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Res
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from reportlab.pdfgen.canvas import Canvas
+from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import Integer, delete, func, select, text
 
+from . import operations, live
 from . import artifacts, auth, feedback, ml, studio, workspaces
 from .db import Application, Demo, Event, Main, Record, demo_engine, fields, now, record
 from .monitoring import default_rules, ingest
@@ -64,7 +67,13 @@ async def lifespan(_):
                 select(Record).where(Record.kind == "models", Record.status == "active")
             ):
                 artifacts.load(model.id, model.data["signature"])
-    yield
+    stop = asyncio.Event()
+    worker = asyncio.create_task(operations.scheduler(stop))
+    try:
+        yield
+    finally:
+        stop.set()
+        await worker
 
 
 app = FastAPI(
@@ -74,6 +83,8 @@ app = FastAPI(
     redoc_url=None,
     lifespan=lifespan,
 )
+app.include_router(operations.router)
+app.include_router(live.router)
 app.include_router(auth.router)
 app.include_router(studio.router)
 app.include_router(feedback.router)
@@ -228,6 +239,8 @@ def incoming(
         throttle(("ingest-app", a.id), 120)
         result = ingest(db, a, form.events if isinstance(form, Batch) else [form])
         db.commit()
+        if result["accepted"]:
+            live.notify(a.workspace)
         return result
 
 
@@ -237,8 +250,10 @@ def event_query(c, app_id=None, days=7):
     q = (
         select(Event)
         .join(Application, Application.id == Event.app_id)
-        .where(Application.workspace == c.ws.id, Event.timestamp >= since(days))
+        .where(Application.workspace == c.ws.id)
     )
+    if days is not None:
+        q = q.where(Event.timestamp >= since(days))
     return q.where(Event.app_id == app_id) if app_id else q
 
 
@@ -266,28 +281,49 @@ def filters(query, q, status, severity, source, event_type, min_duration):
     )
 
 
-@app.get(PREFIX + "/events")
-def events(
-    app_id: str | None = None,
-    days: int = Query(7, ge=1, le=366),
-    page: int = Query(1, ge=1, le=10000),
-    q: str = Query("", max_length=100),
-    status: int | None = None,
-    severity: str | None = None,
-    source: str | None = None,
-    event_type: str | None = None,
-    min_duration: float | None = None,
-    c=Depends(context),
-):
+class EventFilters(BaseModel):
+    app_id: str | None = None
+    days: int = Field(7, ge=1, le=366)
+    q: str = Field("", max_length=100)
+    status: int | None = Field(None, ge=100, le=599)
+    severity: str | None = Field(None, max_length=20)
+    source: str | None = Field(None, max_length=32)
+    event_type: str | None = Field(None, max_length=32)
+    min_duration: float | None = Field(None, ge=0, le=600000)
+    start: AwareDatetime | None = None
+    end: AwareDatetime | None = None
+    page: int = Field(1, ge=1, le=10000)
+
+
+def matching_events(c, params):
     query = filters(
-        event_query(c, app_id, days),
-        q,
-        status,
-        severity,
-        source,
-        event_type,
-        min_duration,
+        event_query(c, params.app_id, None if params.start else params.days),
+        params.q,
+        params.status,
+        params.severity,
+        params.source,
+        params.event_type,
+        params.min_duration,
     )
+    if params.start and params.end and params.start > params.end:
+        raise HTTPException(422, "Start time must precede end time.")
+    if params.start:
+        query = query.where(
+            Event.timestamp
+            >= params.start.astimezone(timezone.utc).isoformat(timespec="microseconds")
+        )
+    if params.end:
+        query = query.where(
+            Event.timestamp
+            <= params.end.astimezone(timezone.utc).isoformat(timespec="microseconds")
+        )
+    return query
+
+
+@app.get(PREFIX + "/events")
+def events(params: Annotated[EventFilters, Query()], c=Depends(context)):
+    query = matching_events(c, params)
+    page = params.page
     chunk = list(
         c.db.scalars(
             query.order_by(Event.timestamp.desc(), Event.id.desc())
@@ -329,9 +365,7 @@ def sheet(rows):
 
 
 @app.get(PREFIX + "/exports/events.csv")
-def export_events(
-    app_id: str | None = None, days: int = Query(7, ge=1, le=366), c=Depends(context)
-):
+def export_events(params: Annotated[EventFilters, Query()], c=Depends(context)):
     c.require("owner", "analyst")
     cols = [
         "id",
@@ -344,10 +378,12 @@ def export_events(
         "severity",
     ]
     items = c.db.scalars(
-        event_query(c, app_id, days).order_by(Event.timestamp.desc()).limit(10000)
+        matching_events(c, params)
+        .order_by(Event.timestamp.desc(), Event.id.desc())
+        .limit(10000)
     )
     body = sheet([cols] + [[getattr(item, col) for col in cols] for item in items])
-    c.audit("Events exported", {"application": app_id, "days": days})
+    c.audit("Events exported", {"application": params.app_id, "days": params.days})
     c.db.commit()
     return Response(
         body,
@@ -504,6 +540,9 @@ def timeline(item, c, status, note):
 def review_alert(ident: str, form: Review, c=Depends(context)):
     c.require("owner", "analyst")
     item = studio.scoped(c, "alerts", ident, True)
+    if form.assignee is not None:
+        operations.validate_assignee(c, form.assignee)
+        item.data = {**item.data, "assignee": form.assignee}
     item.status = form.status
     item.data = {**item.data, "timeline": timeline(item, c, form.status, form.note)}
     if form.feedback:

@@ -8,7 +8,11 @@ from time import perf_counter
 
 import numpy as np
 from sklearn.cluster import DBSCAN
-from sklearn.ensemble import IsolationForest, RandomForestClassifier
+from sklearn.ensemble import (
+    ExtraTreesClassifier,
+    IsolationForest,
+    RandomForestClassifier,
+)
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     accuracy_score,
@@ -16,8 +20,10 @@ from sklearn.metrics import (
     confusion_matrix,
     f1_score,
     precision_score,
+    precision_recall_curve,
     recall_score,
     roc_auc_score,
+    roc_curve,
 )
 from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeClassifier
@@ -39,9 +45,24 @@ FEATURES = (
     "auth_share",
     "hour_sin",
     "hour_cos",
+    "weekend",
+    "denied_ratio",
+    "failed_request_ratio",
+    "smoothed_auth_failure_ratio",
+    "source_concentration",
+    "distinct_source_share",
+    "route_entropy",
+    "median_duration_ms",
+    "p95_duration_ms",
 )
-SUPERVISED = ("logistic_regression", "random_forest", "decision_tree")
-ALGORITHMS = ("statistical", "isolation_forest", *SUPERVISED, "dbscan")
+SUPERVISED = ("logistic_regression", "random_forest", "decision_tree", "extra_trees")
+ALGORITHMS = (
+    "statistical",
+    "isolation_forest",
+    *SUPERVISED,
+    "dbscan",
+    "validated_hybrid",
+)
 MAX_EVENTS = 100_000
 MAX_WINDOWS = 20_000
 SCHEMA_VERSION = 1
@@ -91,6 +112,7 @@ def aggregate(events, window_seconds=300):
     for (start, app), observations in sorted(groups.items()):
         n = len(observations)
         routes = Counter()
+        sources = Counter()
         durations = []
         labels = set()
         auth = failed = client_errors = server_errors = denied = 0
@@ -100,6 +122,9 @@ def aggregate(events, window_seconds=300):
             route = event.get("route") or event.get("normalized_route")
             if route:
                 routes[str(route)] += 1
+            source = event.get("source") or event.get("source_id")
+            if source:
+                sources[str(source)] += 1
             status = _number(event.get("status", event.get("status_code")))
             client_errors += int(400 <= status < 500)
             server_errors += int(500 <= status < 600)
@@ -141,6 +166,21 @@ def aggregate(events, window_seconds=300):
                 "auth_share": auth / n,
                 "hour_sin": math.sin(minute),
                 "hour_cos": math.cos(minute),
+                "weekend": int(
+                    datetime.fromtimestamp(start, timezone.utc).weekday() >= 5
+                ),
+                "denied_ratio": denied / n,
+                "failed_request_ratio": failed / n,
+                "smoothed_auth_failure_ratio": (failed + 1) / (auth + 8),
+                "source_concentration": max(sources.values(), default=0) / n,
+                "distinct_source_share": len(sources) / n,
+                "route_entropy": -sum(
+                    (c / n) * math.log2(c / n) for c in routes.values()
+                ),
+                "median_duration_ms": statistics.median(durations) if durations else 0,
+                "p95_duration_ms": float(np.quantile(durations, 0.95))
+                if durations
+                else 0,
             }
         )
     return result
@@ -224,8 +264,375 @@ def _rates(y, flags, scores):
     return result
 
 
-def _raw(artifact, x):
+COMPONENTS = (
+    "contextual_statistical",
+    "structured_rules",
+    "isolation_forest",
+    "extra_trees",
+)
+
+
+def _period(row):
+    moment = _utc(row["window_start"])
+    return (moment.weekday() >= 5, moment.hour // 6)
+
+
+def _context_scores(model, x, rows):
+    scores = np.empty(len(x))
+    groups = defaultdict(list)
+    for i, row in enumerate(rows):
+        groups[_period(row)].append(i)
+    for period, index in groups.items():
+        baseline = model["periods"].get(period, model["baseline"])
+        deviations = _deviations(baseline, x[index])
+        # Require support from more than the single most extreme feature.
+        scores[index] = np.sort(deviations, axis=1)[:, -min(3, x.shape[1]) :].mean(
+            axis=1
+        )
+    return scores
+
+
+def _component_raw(model, name, x, rows):
+    if name == "contextual_statistical":
+        return _context_scores(model, x, rows)
+    if name == "structured_rules":
+        return (
+            np.maximum.reduce(
+                [x[:, j] / threshold for j, threshold in model["rule_columns"]],
+                initial=0.0,
+                axis=0,
+            )
+            if model["rule_columns"]
+            else np.zeros(len(x))
+        )
+    if name == "isolation_forest":
+        return -model["isolation_forest"].decision_function(x)
+    estimator = model["extra_trees"]
+    normal_col = list(estimator.classes_).index(model["normal_label"])
+    return 1 - estimator.predict_proba(x)[:, normal_col]
+
+
+def component_scores(model, x, rows):
+    """Transform detector outputs to empirical ranks from the fitting cohort."""
+    scores = []
+    for name in model["names"]:
+        raw = _component_raw(model, name, x, rows)
+        reference = model["references"][name]
+        left = np.searchsorted(reference, raw, side="left")
+        right = np.searchsorted(reference, raw, side="right")
+        scores.append((left + right + 1) / (2 * (len(reference) + 1)))
+    return np.column_stack(scores)
+
+
+def _operating_points(scores, truth):
+    order = np.argsort(-scores, kind="stable")
+    ranked = scores[order]
+    positives = truth[order]
+    boundaries = np.flatnonzero(np.r_[ranked[1:] != ranked[:-1], True])
+    tp = np.r_[0, np.cumsum(positives)[boundaries]]
+    fp = np.r_[0, boundaries + 1 - tp[1:]]
+    recalls = tp / max(np.sum(truth), 1)
+    precisions = tp / np.maximum(tp + fp, 1)
+    return {
+        "threshold": np.r_[np.nextafter(ranked[0], np.inf), ranked[boundaries]],
+        "precision": precisions,
+        "recall": recalls,
+        "f1": 2 * precisions * recalls / np.maximum(precisions + recalls, 1e-12),
+        "false_positive_rate": fp / max(np.sum(~truth), 1),
+    }
+
+
+def _select_threshold(values, truth, weight_options, budget):
+    best = None
+    for weights in weight_options:
+        points = _operating_points(values @ weights, truth)
+        eligible = np.flatnonzero(points["false_positive_rate"] <= budget)
+        # Higher recall first, then fewer false alerts for equal recall.
+        i = max(
+            eligible,
+            key=lambda k: (
+                points["recall"][k],
+                points["f1"][k],
+                -points["false_positive_rate"][k],
+            ),
+        )
+        preference = (
+            points["recall"][i],
+            points["f1"][i],
+            -points["false_positive_rate"][i],
+        )
+        if best is None or preference > best[0]:
+            best = (
+                preference,
+                weights,
+                {key: float(value[i]) for key, value in points.items()},
+            )
+    return best[1], best[2]
+
+
+def _curve(x, y, xname, yname):
+    keep = np.unique(np.linspace(0, len(x) - 1, min(80, len(x)), dtype=int))
+    return [{xname: float(x[i]), yname: float(y[i])} for i in keep]
+
+
+def evaluation_details(truth, scores, flags, rows, features, normal):
+    """Operating curves and outcome examples derived only from supplied decisions."""
+    result = _rates(truth, flags, scores)
+    if len(set(truth)) == 2:
+        precision, recall, _ = precision_recall_curve(truth, scores)
+        fpr, tpr, _ = roc_curve(truth, scores)
+        result["pr_curve"] = _curve(recall, precision, "recall", "precision")
+        result["roc_curve"] = _curve(fpr, tpr, "fpr", "tpr")
+    points = _operating_points(scores, truth)
+    idx = np.unique(
+        np.linspace(
+            0,
+            len(points["threshold"]) - 1,
+            min(32, len(points["threshold"])),
+            dtype=int,
+        )
+    )
+    result["threshold_analysis"] = [
+        {k: float(v[i]) for k, v in points.items()} for i in idx
+    ]
+    for key, mask in [
+        ("false_positive_examples", (~truth) & flags),
+        ("false_negative_examples", truth & (~flags)),
+    ]:
+        result[key] = [
+            {
+                "window_start": rows[i]["window_start"],
+                "score": float(scores[i]),
+                "label": rows[i]["label"],
+                "scenario": rows[i].get("scenario"),
+                "observed": {f: rows[i][f] for f in features},
+            }
+            for i in np.flatnonzero(mask)[:8]
+        ]
+    by_scenario = defaultdict(lambda: {"windows": 0, "flagged": 0})
+    for row, flag in zip(rows, flags):
+        group = by_scenario[row.get("scenario") or row["label"]]
+        group["windows"] += 1
+        group["flagged"] += int(flag)
+    result["scenario_outcomes"] = dict(by_scenario)
+    spikes = [
+        i
+        for i, r in enumerate(rows)
+        if r.get("scenario_family") == "legitimate_spike" and r["label"] == normal
+    ]
+    result["legitimate_spikes"] = {
+        "windows": len(spikes),
+        "flagged": int(flags[spikes].sum()),
+    }
+    return result
+
+
+def validated_experiment(
+    fit_rows,
+    validation,
+    final,
+    features,
+    normal="normal",
+    seed=42,
+    threads=1,
+    budget=0.05,
+    n_estimators=72,
+    rule_thresholds=None,
+):
+    """Fit once, freeze weights and operating points on validation, then evaluate."""
+    if (
+        not all([fit_rows, validation, final])
+        or sum(map(len, (fit_rows, validation, final))) > MAX_WINDOWS
+    ):
+        raise ValueError("Supply three bounded, nonempty application cohorts")
+    if not 0 < budget < 1 or not 1 <= threads <= 4 or not 8 <= n_estimators <= 256:
+        raise ValueError("Invalid experiment budget")
+    rows = [*fit_rows, *validation, *final]
+    if (
+        len({r["app_id"] for r in rows}) != 1
+        or len({r["window_seconds"] for r in rows}) != 1
+    ):
+        raise ValueError("Use one application and one window width")
+    if any(not r.get("label") for r in rows):
+        raise ValueError("Three labeled cohorts are required")
+    times = [
+        [_utc(r["window_start"]).timestamp() for r in part]
+        for part in (fit_rows, validation, final)
+    ]
+    width = rows[0]["window_seconds"]
+    if (
+        any(len(t) != len(set(t)) or any(s % width for s in t) for t in times)
+        or max(times[0]) + width > min(times[1])
+        or max(times[1]) + width > min(times[2])
+    ):
+        raise ValueError(
+            "Fitting, validation and final windows must be ordered and disjoint"
+        )
+    x = _matrix(fit_rows, features)
+    labels = np.array([r["label"] for r in fit_rows])
+    clean = labels == normal
+    truth_v = np.array([r["label"] != normal for r in validation])
+    if clean.sum() < 4 or clean.all() or len(set(truth_v)) != 2:
+        raise ValueError(
+            "Fit and validation both need normal and reviewed suspicious windows"
+        )
+    clean_rows = [r for r, ordinary in zip(fit_rows, clean) if ordinary]
+    if rule_thresholds is None:
+        rule_thresholds = [
+            {"feature": f, "threshold": t}
+            for f, t in [
+                ("failed_auth_count", 8),
+                ("server_error_ratio", 0.35),
+                ("mean_duration_ms", 1800),
+                ("denied_count", 8),
+                ("request_count", 160),
+            ]
+        ]
+    rule_columns = [
+        (features.index(r["feature"]), float(r["threshold"]))
+        for r in rule_thresholds
+        if r["feature"] in features
+        and math.isfinite(float(r["threshold"]))
+        and r["threshold"] > 0
+    ]
+    with threadpool_limits(limits=threads):
+        before = perf_counter()
+        periods = defaultdict(list)
+        for i, r in enumerate(clean_rows):
+            periods[_period(r)].append(i)
+        ordinary = x[clean]
+        model = {
+            "names": COMPONENTS,
+            "normal_label": normal,
+            "baseline": _baseline(ordinary, 0.975),
+            "periods": {
+                period: _baseline(ordinary[idx], 0.975)
+                for period, idx in periods.items()
+                if len(idx) >= 12
+            },
+            "rule_columns": rule_columns,
+            "isolation_forest": IsolationForest(
+                n_estimators=n_estimators,
+                max_samples=min(256, len(ordinary)),
+                contamination=0.03,
+                n_jobs=threads,
+                random_state=seed,
+            ).fit(ordinary),
+            "extra_trees": ExtraTreesClassifier(
+                n_estimators=n_estimators,
+                min_samples_leaf=2,
+                max_depth=10,
+                class_weight="balanced",
+                random_state=seed,
+                n_jobs=threads,
+            ).fit(x, labels),
+        }
+        model["references"] = {
+            name: np.sort(_component_raw(model, name, ordinary, clean_rows))
+            for name in COMPONENTS
+        }
+        values_v = component_scores(model, _matrix(validation, features), validation)
+        training_seconds = perf_counter() - before
+        # Fixed candidate set. No weights or thresholds are selected on the final cohort.
+        grid = [
+            [0.15, 0.20, 0.15, 0.50],
+            [0.10, 0.20, 0.10, 0.60],
+            [0.10, 0.10, 0.10, 0.70],
+            [0.10, 0.15, 0.25, 0.50],
+            [0.10, 0.45, 0.10, 0.35],
+            [0.20, 0.30, 0.20, 0.30],
+        ]
+        recipes = {
+            name: [np.eye(len(COMPONENTS))[i]] for i, name in enumerate(COMPONENTS)
+        }
+        recipes["validated_hybrid"] = [np.asarray(w) for w in grid]
+        frozen = {
+            name: _select_threshold(values_v, truth_v, grid, budget)
+            for name, grid in recipes.items()
+        }
+        x_final = _matrix(final, features)
+        truth = np.array([r["label"] != normal for r in final])
+        results = {}
+        for name, (weights, op) in frozen.items():
+            keep = np.flatnonzero(weights)
+            included = tuple(COMPONENTS[i] for i in keep)
+            small = {
+                **model,
+                "names": included,
+                "references": {k: model["references"][k] for k in included},
+            }
+            for candidate in ("isolation_forest", "extra_trees"):
+                if candidate not in included:
+                    del small[candidate]
+            artifact = {
+                "schema_version": SCHEMA_VERSION,
+                "algorithm": name,
+                "features": list(features),
+                "window_seconds": width,
+                "normal_label": normal,
+                "estimator": None,
+                "scaler": None,
+                "baseline": model["baseline"],
+                "components": small,
+                "weights": weights[keep].tolist(),
+                "decision_threshold": op["threshold"],
+            }
+            tic = perf_counter()
+            scores, flags, _ = _raw(artifact, x_final, final)
+            elapsed = perf_counter() - tic
+            metrics = {
+                **evaluation_details(truth, scores, flags, final, features, normal),
+                "algorithm": name,
+                "deployable": True,
+                "features": list(features),
+                "window_seconds": width,
+                "training_windows": len(fit_rows),
+                "validation_windows": len(validation),
+                "evaluation_windows": len(final),
+                "labeled_evaluation_windows": len(final),
+                "evaluation_cutoff": min(r["window_start"] for r in final),
+                "evaluation_method": "Chronological fit, validation-only threshold selection, frozen final evaluation",
+                "score_distribution": _distribution(scores),
+                "training_seconds": training_seconds,
+                "training_time_scope": "Shared component fitting and validation reference scoring",
+                "inference_ms_per_window": elapsed * 1000 / len(final),
+                "flagged_windows": int(flags.sum()),
+                "flagged_fraction": float(flags.mean()),
+                "decision_threshold": op["threshold"],
+                "validation_operating_point": op,
+                "threads": threads,
+                "seed": seed,
+                "hyperparameters": {
+                    "n_estimators": n_estimators,
+                    "false_positive_budget": budget,
+                    "weights": dict(zip(included, weights[keep].tolist())),
+                    "normal_label": normal,
+                    "rules": rule_thresholds,
+                },
+                "training_class_counts": dict(Counter(r["label"] for r in fit_rows)),
+                "evaluation_class_counts": dict(Counter(r["label"] for r in final)),
+                "reference_windows": int(clean.sum()),
+                "context_bins_fitted": len(model["periods"]),
+            }
+            if name in ("isolation_forest", "structured_rules"):
+                raw = _component_raw(model, name, x_final, final)
+                default = raw > 0 if name == "isolation_forest" else raw >= 1
+                metrics["default_operating_point"] = _rates(truth, default, raw)
+            if name == "extra_trees":
+                metrics["global_feature_importance"] = dict(
+                    zip(features, model[name].feature_importances_.tolist())
+                )
+            results[name] = artifact, metrics
+        return results
+
+
+def _raw(artifact, x, rows=None):
     algorithm = artifact["algorithm"]
+    if "components" in artifact:
+        values = component_scores(artifact["components"], x, rows)
+        scores = values @ np.asarray(artifact["weights"])
+        flags = scores >= artifact["decision_threshold"]
+        return scores, flags, np.where(flags, "unusual", "typical")
     if algorithm == "dbscan":
         raise ValueError("DBSCAN is available for training-set exploration only")
     if algorithm == "statistical":
@@ -267,6 +674,7 @@ def train(
     test_fraction=0.25,
     seed=42,
     threads=1,
+    rule_thresholds=None,
 ):
     """Return an in-memory trusted artifact and JSON-compatible holdout evaluation."""
     if algorithm not in ALGORITHMS:
@@ -279,7 +687,11 @@ def train(
         raise ValueError("Random seed must be an unsigned 32-bit integer")
     if algorithm == "dbscan" and len(rows) > 1200:
         raise ValueError("DBSCAN is limited to 1,200 candidate windows")
-    selected = list(FEATURES if features is None else features)
+    selected = list(
+        [f for f in FEATURES if all(f in row for row in rows)]
+        if features is None
+        else features
+    )
     if (
         not selected
         or len(set(selected)) != len(selected)
@@ -291,6 +703,8 @@ def train(
         "statistical": set(),
         "isolation_forest": {"n_estimators", "contamination"},
         "random_forest": {"n_estimators", "max_depth", "min_samples_leaf"},
+        "extra_trees": {"n_estimators", "max_depth", "min_samples_leaf"},
+        "validated_hybrid": {"n_estimators", "false_positive_budget"},
         "decision_tree": {"max_depth", "min_samples_leaf"},
         "logistic_regression": {"C"},
         "dbscan": {"eps", "min_samples"},
@@ -313,12 +727,31 @@ def train(
             raise ValueError("Duplicate or overlapping application windows")
         keys.add(key)
     eligible = (
-        rows if algorithm not in SUPERVISED else [r for r in rows if r.get("label")]
+        rows
+        if algorithm not in (*SUPERVISED, "validated_hybrid")
+        else [r for r in rows if r.get("label")]
     )
     ordered = sorted(
         eligible, key=lambda r: (_utc(r["window_start"]), str(r["app_id"]))
     )
     earlier, later, cutoff = _split(ordered, test_fraction)
+    if algorithm == "validated_hybrid":
+        fit_rows, validation, _ = _split(earlier, 0.25)
+        if len({r["app_id"] for r in ordered}) != 1:
+            raise ValueError("Use one application per historical baseline")
+        artifact, metrics = validated_experiment(
+            fit_rows,
+            validation,
+            later,
+            selected,
+            normal,
+            seed,
+            threads,
+            _bounded(params, "false_positive_budget", 0.05, 0.001, 0.25),
+            _bounded(params, "n_estimators", 72, 8, 256, True),
+            rule_thresholds,
+        )[algorithm]
+        return artifact, metrics
     normal_rows = [r for r in earlier if r.get("label") == normal]
     baseline_rows = normal_rows if len(normal_rows) >= 10 else earlier
     fit_rows = (
@@ -373,17 +806,22 @@ def train(
                 n_jobs=threads,
                 max_samples=min(256, len(x)),
             )
-        elif algorithm in ("random_forest", "decision_tree"):
+        elif algorithm in ("random_forest", "decision_tree", "extra_trees"):
             settings.update(
                 max_depth=_bounded(params, "max_depth", 8, 1, 24, True),
                 min_samples_leaf=_bounded(params, "min_samples_leaf", 1, 1, 100, True),
             )
             tree_options = {k: settings[k] for k in ("max_depth", "min_samples_leaf")}
-            if algorithm == "random_forest":
+            if algorithm in ("random_forest", "extra_trees"):
                 settings["n_estimators"] = _bounded(
                     params, "n_estimators", 80, 8, 256, True
                 )
-                estimator = RandomForestClassifier(
+                forest_class = (
+                    ExtraTreesClassifier
+                    if algorithm == "extra_trees"
+                    else RandomForestClassifier
+                )
+                estimator = forest_class(
                     n_estimators=settings["n_estimators"],
                     n_jobs=threads,
                     class_weight="balanced",
@@ -514,7 +952,7 @@ def predict(artifact, rows):
     baseline = artifact["baseline"]
     algorithm = artifact["algorithm"]
     x = _matrix(rows, features)
-    scores, flags, labels = _raw(artifact, x)
+    scores, flags, labels = _raw(artifact, x, rows)
     deviations = _deviations(baseline, x)
     results = []
     paths = (
@@ -533,7 +971,9 @@ def predict(artifact, rows):
                     "scaled_deviation": float(deviations[i, j]),
                 }
             )
-        if algorithm == "statistical":
+        if "components" in artifact:
+            explanation = f"Historical-window score {scores[i]:.3f}; validation-selected review threshold {artifact['decision_threshold']:.3f}."
+        elif algorithm == "statistical":
             explanation = f"Maximum scaled deviation {scores[i]:.3g} against a training threshold of {baseline['threshold']:.3g}."
         elif algorithm == "isolation_forest":
             explanation = f"Isolation Forest returned {scores[i]:.3g} on a signed anomaly scale. Scores above zero cross its anomaly threshold."
