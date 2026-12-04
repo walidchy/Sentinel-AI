@@ -1,4 +1,4 @@
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from time import perf_counter
 
@@ -104,22 +104,29 @@ def ingest(db, app, batch, detect=True):
 def drift_snapshot(model, artifact, window, prediction):
     """Summarize the latest 100 distinct scored windows. Replace updates to partial windows."""
     baseline = artifact["baseline"]
-    outside = sum(
-        not low <= window[feature] <= high
+    outside = [
+        feature
         for feature, low, high in zip(
             artifact["features"], baseline["p05"], baseline["p95"]
         )
-    )
+        if not low <= window[feature] <= high
+    ]
     recent = dict(model.data.get("recent_windows", {}))
     recent[window["window_start"]] = [
-        outside / len(artifact["features"]),
+        len(outside) / len(artifact["features"]),
         int(prediction["flagged"]),
+        outside,
     ]
     recent = dict(sorted(recent.items())[-100:])
     n = len(recent)
     outside_rate = sum(v[0] for v in recent.values()) / n
     flag_rate = sum(v[1] for v in recent.values()) / n
     reference = model.data["evaluation"].get("flagged_fraction")
+    covered = [entry[2] for entry in recent.values() if len(entry) == 3]
+    counts = Counter(feature for features in covered for feature in features)
+    by_feature = {
+        feature: count / len(covered) for feature, count in counts.most_common(8)
+    }
     warnings = []
     if n >= 30 and outside_rate > 0.3:
         warnings.append("Feature distribution shift")
@@ -133,8 +140,32 @@ def drift_snapshot(model, artifact, window, prediction):
             "flag_rate": flag_rate,
             "evaluation_flag_rate": reference,
             "warnings": warnings,
+            "feature_sample_windows": len(covered),
+            "feature_shift_rates": by_feature,
         },
     }
+
+
+def measure_conditions(rule, window):
+    conditions = [rule, *rule.get("conditions", [])]
+    observations = []
+    for condition in conditions:
+        value = window[condition["feature"]]
+        threshold = condition["threshold"]
+        comparison = condition.get("comparison", "gte")
+        observations.append(
+            {
+                "feature": condition["feature"],
+                "observed": value,
+                "threshold": threshold,
+                "comparison": comparison,
+                "matched": value >= threshold
+                if comparison == "gte"
+                else value <= threshold,
+            }
+        )
+    combine = any if rule.get("match") == "any" else all
+    return combine(o["matched"] for o in observations), observations
 
 
 def evaluate(db, app, stamps):
@@ -187,8 +218,8 @@ def evaluate(db, app, stamps):
             matches = []
             for rule in scoped_rules:
                 d = rule.data
-                val = row[d["feature"]]
-                if val >= d["threshold"]:
+                hit, evidence = measure_conditions(d, row)
+                if hit:
                     matches.append(rule.id)
                     alert(
                         db,
@@ -199,7 +230,9 @@ def evaluate(db, app, stamps):
                         {
                             "method": "rule",
                             "feature": d["feature"],
-                            "observed": val,
+                            "observed": evidence[0]["observed"],
+                            "conditions": evidence,
+                            "condition_match": d.get("match", "all"),
                             "threshold": d["threshold"],
                             "rule_id": rule.id,
                             "window_seconds": size,
@@ -208,6 +241,7 @@ def evaluate(db, app, stamps):
                         d["severity"],
                         ids,
                         d["cooldown_minutes"],
+                        notify=d.get("notify", True),
                     )
             if model and model.data["window_seconds"] == size:
                 t = perf_counter()
@@ -244,7 +278,9 @@ def evaluate(db, app, stamps):
                     )
 
 
-def alert(db, app, name, detector, stamp, details, severity, ids, cooldown):
+def alert(
+    db, app, name, detector, stamp, details, severity, ids, cooldown, notify=True
+):
     earlier = (datetime.fromisoformat(stamp) - timedelta(minutes=cooldown)).isoformat(
         timespec="microseconds"
     )
@@ -290,7 +326,7 @@ def alert(db, app, name, detector, stamp, details, severity, ids, cooldown):
         app.id,
         "new",
     )
-    if allows_notification(db, app.workspace, severity):
+    if notify and allows_notification(db, app.workspace, severity):
         record(
             db,
             app.workspace,

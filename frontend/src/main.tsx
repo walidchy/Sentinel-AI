@@ -1,4 +1,5 @@
-import {lazy, Suspense, useEffect, useState} from 'react'
+import {currentLanguage,persistLanguage,useText} from './i18n'
+import {Component,lazy, Suspense, useEffect, useState,type ReactNode} from 'react'
 import {createRoot} from 'react-dom/client'
 import {BrowserRouter, Link, Navigate, Route, Routes, useNavigate, useParams} from 'react-router-dom'
 import {QueryClient, QueryClientProvider, useQueryClient} from '@tanstack/react-query'
@@ -14,9 +15,12 @@ const Shell=lazy(()=>import('./ConsoleShell'))
 const Pages=lazy(()=>import('./Pages'))
 const client=new QueryClient()
 type LoginForm={email:string,password:string,name?:string,workspace?:string,recovery_code?:string}
+const identityClass=()=>localStorage.getItem('sentinel-public-theme')==='light'?'identity identity-light':'identity'
 const creds=z.object({email:z.email(),password:z.string().min(12),name:z.string().optional(),workspace:z.string().optional(),recovery_code:z.string().optional()})
 
 function Identity({mode}:{mode:'login'|'register'|'recover'}){
+  const t=useText()
+
   const {register,handleSubmit,formState}=useForm<LoginForm>()
   const nav=useNavigate()
   const cache=useQueryClient()
@@ -36,18 +40,18 @@ function Identity({mode}:{mode:'login'|'register'|'recover'}){
       else nav('/console/overview')
     }catch(e){setError((e as Error).message)}
   })
-  return <main className="identity"><Link className="identity-logo" to="/"><img src="/sentinel.svg" alt=""/>Sentinel <b>AI</b></Link><section className="identity-card">
-    <LockKeyhole size={25}/><h1>{code?'Save your recovery code':title}</h1>
-    {code?<><p>Store this code somewhere private. Use it to recover your account.</p><output className="recovery-code">{code}</output><Link className="entry-button" to={mode==='recover'?'/login':'/console/overview'}>Continue</Link></>:
+  return <main className={identityClass()} lang={currentLanguage()}><Link className="identity-logo" to="/"><img src="/sentinel.svg" alt=""/>Sentinel <b>AI</b></Link><section className="identity-card">
+    <div className="identity-header"><LockKeyhole size={25}/><button type="button" className="locale-switch" onClick={()=>persistLanguage(currentLanguage()==='fr'?'en':'fr')}>{currentLanguage()==='fr'?'EN':'FR'}</button></div><h1>{t(code?'Save your recovery code':title)}</h1>
+    {code?<><p>{t("Store this code somewhere private. Use it to recover your account.")}</p><output className="recovery-code">{code}</output><Link className="entry-button" to={mode==='recover'?'/login':'/console/overview'}>{t("Continue")}</Link></>:
       <form onSubmit={submit}>
-        {mode==='register'&&<><label>Name<input required {...register('name')} autoComplete="name"/></label><label>Workspace name<input required {...register('workspace')}/></label></>}
-        <label>Email<input required type="email" {...register('email')} autoComplete="username"/></label>
-        {mode==='recover'&&<label>Recovery code<input required {...register('recovery_code')} autoComplete="off"/></label>}
-        <label>{mode==='recover'?'New password':'Password'}<input required type="password" minLength={12} maxLength={128} {...register('password')} autoComplete={mode==='login'?'current-password':'new-password'}/></label>
+        {mode==='register'&&<><label>{t("Name")}<input required {...register('name')} autoComplete="name"/></label><label>{t("Workspace name")}<input required {...register('workspace')}/></label></>}
+        <label>{t("Email")}<input required type="email" {...register('email')} autoComplete="username"/></label>
+        {mode==='recover'&&<label>{t("Recovery code")}<input required {...register('recovery_code')} autoComplete="off"/></label>}
+        <label>{t(mode==='recover'?'New password':'Password')}<input required type="password" minLength={12} maxLength={128} {...register('password')} autoComplete={mode==='login'?'current-password':'new-password'}/></label>
         {error&&<p role="alert" className="entry-error">{error}</p>}
-        <button className="entry-button" disabled={formState.isSubmitting}>{mode==='register'?'Create workspace':mode==='recover'?'Reset password':'Sign in'}</button>
+        <button className="entry-button" disabled={formState.isSubmitting}>{t(mode==='register'?'Create workspace':mode==='recover'?'Reset password':'Sign in')}</button>
       </form>}
-    <footer><Link to={mode==='login'?'/register':'/login'}>{mode==='login'?'Create workspace':'Sign in'}</Link>{mode==='login'&&<Link to="/recover">Recover password</Link>}<Link to="/demo">Explore demo</Link></footer>
+    <footer><Link to={mode==='login'?'/register':'/login'}>{t(mode==='login'?'Create workspace':'Sign in')}</Link>{mode==='login'&&<Link to="/recover">{t("Recover password")}</Link>}<Link to="/demo">{t("Explore demo")}</Link></footer>
   </section></main>
 }
 
@@ -58,10 +62,19 @@ function Demo(){
   return <Loading/>
 }
 
-function Loading(){return <div className="loading" role="status"><img src="/sentinel.svg" alt=""/> Loading Sentinel AI</div>}
+function Loading(){
+  const t=useText()
+return <div className="loading" role="status"><img src="/sentinel.svg" alt=""/> {" "+t("Loading Sentinel AI")}</div>}
 function Problem({status,retry,message}:{status?:number,retry?:()=>void,message?:string}){
-  const title=({401:'Sign in to continue',403:'Access restricted',404:'Page not found',500:'Something went wrong',503:'Service temporarily unavailable'} as Record<number,string>)[status||0] || (navigator.onLine?'Connection interrupted':'You’re offline')
-  return <main className="identity"><section className="identity-card problem-card"><img src="/sentinel.svg" alt=""/>{status&&<small>HTTP {status}</small>}<h1>{title}</h1>{message&&<p role="alert">{message}</p>}<div className="problem-actions">{retry&&status!==401&&<button className="entry-button" onClick={retry}>Try again</button>}{status===401&&<Link className="entry-button" to="/login">Sign in</Link>}<Link to="/">Back to Sentinel AI</Link></div></section></main>
+  const t=useText()
+
+  const title=({401:'Sign in to continue',403:'Access restricted',404:'Page not found',500:'Something went wrong',503:'Maintenance mode'} as Record<number,string>)[status||0] || (navigator.onLine?'Connection interrupted':'You’re offline')
+  return <main className={identityClass()} lang={currentLanguage()}><section className="identity-card problem-card"><img src="/sentinel.svg" alt=""/>{status&&<small>HTTP {status}</small>}<h1>{t(title)}</h1>{message&&<p role="alert">{message}</p>}<div className="problem-actions">{retry&&status!==401&&<button className="entry-button" onClick={retry}>{t("Try again")}</button>}{status===401&&<Link className="entry-button" to="/login">{t("Sign in")}</Link>}<Link to="/">{t("Back to Sentinel AI")}</Link></div></section></main>
+}
+class ConsoleFailure extends Component<{children:ReactNode},{failed:boolean}>{
+  state={failed:false}
+  static getDerivedStateFromError(){return {failed:true}}
+  render(){return this.state.failed?<Problem status={500} retry={()=>window.location.reload()}/>:this.props.children}
 }
 function Console(){
   const {page='overview'}=useParams()
@@ -82,7 +95,9 @@ function Console(){
 }
 
 function Docs(){
-  return <main className="identity"><Link to="/" className="identity-logo"><img src="/sentinel.svg" alt=""/>Sentinel AI</Link><article className="identity-card"><h1>Integration documentation</h1><p>Register an application to issue a scoped key. Send structured application telemetry using HTTPS in production. Use the API schema for accepted event fields and limits.</p><a className="entry-button" href="/api/v1/docs">Open API reference</a><p>Use the demo workspace to inspect synthetic examples and measured model results.</p><Link to="/demo">Explore demo</Link></article></main>
+  const t=useText()
+
+  return <main className={identityClass()} lang={currentLanguage()}><Link to="/" className="identity-logo"><img src="/sentinel.svg" alt=""/>Sentinel AI</Link><article className="identity-card"><h1>{t("Integration documentation")}</h1><p>{t("Register an application to issue a scoped key. Send structured application telemetry using HTTPS in production. Use the API schema for accepted event fields and limits.")}</p><a className="entry-button" href="/api/v1/docs">{t("Open API reference")}</a><p>{t("Use the demo workspace to inspect synthetic examples and measured model results.")}</p><Link to="/demo">{t("Explore demo")}</Link></article></main>
 }
 
 createRoot(document.getElementById('root')!).render(<QueryClientProvider client={client}><BrowserRouter><Suspense fallback={<Loading/>}><Routes>
@@ -93,6 +108,6 @@ createRoot(document.getElementById('root')!).render(<QueryClientProvider client=
   <Route path="/recover" element={<Identity key="recover" mode="recover"/>}/>
   <Route path="/docs" element={<Docs/>}/>
   <Route path="/console" element={<Navigate to="/console/overview" replace/>}/>
-  <Route path="/console/:page" element={<Console/>}/>
+  <Route path="/console/:page" element={<ConsoleFailure><Console/></ConsoleFailure>}/>
   <Route path="*" element={<Problem status={404}/>}/>
 </Routes></Suspense></BrowserRouter></QueryClientProvider>)

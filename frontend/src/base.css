@@ -22,3 +22,12 @@ button,input,select,textarea { font: inherit; }
 .problem-actions { display:flex; gap:14px; flex-wrap:wrap; align-items:center; }
 @keyframes sentinel-loading { from { opacity:.55; scale:.9; } to { opacity:1; scale:1; } }
 @media(prefers-reduced-motion:reduce){.loading img{animation:none}}
+
+.identity-header { display:flex; justify-content:space-between; align-items:center; }
+.locale-switch { border:1px solid currentColor; border-radius:6px; background:transparent; color:inherit; padding:5px 9px; cursor:pointer; }
+.identity-light { color-scheme:light; background:#edf4f2; color:#17372f; }
+.identity-light .identity-card { background:#fff; color:#17372f; border-color:#c4d8d2; box-shadow:0 12px 50px #36595018; }
+.identity-light .identity-card a,.identity-light .identity-logo b { color:#08654f; }
+.identity-light .identity-card label { color:#36514a; }
+.identity-light .identity-card input { color:#17372f; border-color:#91ada4; background:#f4f8f6; }
+.identity-light .entry-error { color:#9e3028; }

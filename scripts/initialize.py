@@ -13,7 +13,7 @@ from sqlalchemy.engine import make_url
 from local_postgres import ROOT, start, stop
 
 
-def initialize(seed_demo, network=False):
+def initialize(seed_demo, network=False, compare=False):
     values = {k: v for k, v in dotenv_values(ROOT / ".env").items() if v is not None}
     env = {**os.environ, **values}
     primary = make_url(env["DATABASE_URL"])
@@ -74,6 +74,12 @@ def initialize(seed_demo, network=False):
             subprocess.run(
                 [sys.executable, "-m", "sentinel.experiment"], env=env, check=True
             )
+        if compare:
+            subprocess.run(
+                [sys.executable, "-m", "sentinel.experiment", "--compare"],
+                env=env,
+                check=True,
+            )
         if network:
             subprocess.run(
                 [
@@ -91,9 +97,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed-demo", action="store_true")
     parser.add_argument("--network", action="store_true")
+    parser.add_argument("--compare-application-models", action="store_true")
     try:
         args = parser.parse_args()
-        initialize(args.seed_demo, args.network)
+        initialize(args.seed_demo, args.network, args.compare_application_models)
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
         sys.exit(1)

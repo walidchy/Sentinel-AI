@@ -6,14 +6,14 @@ import secrets
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from collections import Counter
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from reportlab.pdfgen.canvas import Canvas
-from pydantic import AwareDatetime, BaseModel, Field
-from sqlalchemy import Integer, delete, func, select, text
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import Integer, delete, func, or_, select, text
 
 from . import operations, live
 from . import artifacts, auth, feedback, ml, studio, workspaces
@@ -296,13 +296,18 @@ def filters(query, q, status, severity, source, event_type, min_duration):
 
 
 class EventFilters(BaseModel):
-    app_id: str | None = None
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    app_id: str | None = Field(None, max_length=40)
     days: int = Field(7, ge=1, le=366)
     q: str = Field("", max_length=100)
     status: int | None = Field(None, ge=100, le=599)
     severity: str | None = Field(None, max_length=20)
     source: str | None = Field(None, max_length=32)
     event_type: str | None = Field(None, max_length=32)
+    method: (
+        Literal["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] | None
+    ) = None
+    auth_result: Literal["success", "failure", "none"] | None = None
     min_duration: float | None = Field(None, ge=0, le=600000)
     start: AwareDatetime | None = None
     end: AwareDatetime | None = None
@@ -319,6 +324,10 @@ def matching_events(c, params):
         params.event_type,
         params.min_duration,
     )
+    if params.method:
+        query = query.where(Event.method == params.method)
+    if params.auth_result:
+        query = query.where(Event.auth_result == params.auth_result)
     if params.start and params.end and params.start > params.end:
         raise HTTPException(422, "Start time must precede end time.")
     if params.start:
@@ -332,6 +341,111 @@ def matching_events(c, params):
             <= params.end.astimezone(timezone.utc).isoformat(timespec="microseconds")
         )
     return query
+
+
+class SavedView(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=80)
+    filters: EventFilters
+
+    @model_validator(mode="after")
+    def valid_interval(self):
+        if (
+            self.filters.start
+            and self.filters.end
+            and self.filters.start > self.filters.end
+        ):
+            raise ValueError("Start time must precede end time.")
+        return self
+
+
+def saved_views(c):
+    return select(Record).where(
+        Record.workspace == c.ws.id,
+        Record.kind == "event_view",
+        Record.status == c.user,
+    )
+
+
+@app.get(PREFIX + "/event-views")
+def event_views(c=Depends(context)):
+    return [
+        {"id": r.id, "name": r.name, "filters": r.data["filters"]}
+        for r in c.db.scalars(saved_views(c).order_by(Record.name).limit(20))
+    ]
+
+
+@app.put(PREFIX + "/event-views")
+def save_view(form: SavedView, c=Depends(context)):
+    c.require("owner", "analyst", "developer", "viewer")
+    c.db.refresh(c.ws, with_for_update=True)
+    if form.filters.app_id:
+        studio.application(c, form.filters.app_id)
+    rows = list(c.db.scalars(saved_views(c).limit(21)))
+    existing = next(
+        (r for r in rows if r.name.casefold() == form.name.casefold()), None
+    )
+    data = {
+        "filters": form.filters.model_dump(
+            mode="json", exclude={"page"}, exclude_none=True
+        )
+    }
+    if existing:
+        existing.data = data
+    else:
+        if len(rows) >= 20:
+            raise HTTPException(409, "Save up to 20 event views per workspace.")
+        existing = record(c.db, c.ws.id, "event_view", form.name, data, status=c.user)
+    c.db.commit()
+    return {"id": existing.id, "name": existing.name, **data}
+
+
+@app.delete(PREFIX + "/event-views/{ident}")
+def delete_view(ident: str, c=Depends(context)):
+    c.require("owner", "analyst", "developer", "viewer")
+    c.db.refresh(c.ws, with_for_update=True)
+    item = c.db.scalar(saved_views(c).where(Record.id == ident))
+    if not item:
+        raise HTTPException(404, "Saved view not found.")
+    c.db.delete(item)
+    c.db.commit()
+    return {"ok": True}
+
+
+@app.get(PREFIX + "/search")
+def search_records(q: str = Query(min_length=2, max_length=80), c=Depends(context)):
+    term = q.strip()
+    if len(term) < 2:
+        return []
+    matches = [
+        {"id": a.id, "title": a.name, "page": "applications"}
+        for a in c.db.scalars(
+            select(Application)
+            .where(
+                Application.workspace == c.ws.id,
+                or_(
+                    Application.name.icontains(term, autoescape=True),
+                    Application.id == term,
+                ),
+            )
+            .order_by(Application.created.desc())
+            .limit(4)
+        )
+    ]
+    for r in c.db.scalars(
+        select(Record)
+        .where(
+            Record.workspace == c.ws.id,
+            Record.kind.in_(
+                ("alerts", "incidents", "rules", "datasets", "models", "reports")
+            ),
+            or_(Record.name.icontains(term, autoescape=True), Record.id == term),
+        )
+        .order_by(Record.created.desc())
+        .limit(8)
+    ):
+        matches.append({"id": r.id, "title": r.name, "page": r.kind})
+    return matches
 
 
 @app.get(PREFIX + "/events")
@@ -351,8 +465,7 @@ def events(params: Annotated[EventFilters, Query()], c=Depends(context)):
     }
 
 
-@app.get(PREFIX + "/events/{ident}")
-def event(ident: str, c=Depends(context)):
+def visible_event(c, ident):
     e = c.db.scalar(
         select(Event)
         .join(Application)
@@ -360,7 +473,49 @@ def event(ident: str, c=Depends(context)):
     )
     if not e:
         raise HTTPException(404, "Event not found.")
-    return fields(e, ("external_id",))
+    return e
+
+
+@app.get(PREFIX + "/events/{ident}")
+def event(ident: str, c=Depends(context)):
+    return fields(visible_event(c, ident), ("external_id",))
+
+
+@app.get(PREFIX + "/events/{ident}/timeline")
+def event_timeline(ident: str, c=Depends(context)):
+    anchor = visible_event(c, ident)
+    stamp = datetime.fromisoformat(anchor.timestamp)
+    lower = (stamp - timedelta(minutes=5)).isoformat(timespec="microseconds")
+    upper = (stamp + timedelta(minutes=5)).isoformat(timespec="microseconds")
+    base = select(Event).where(
+        Event.app_id == anchor.app_id,
+        Event.id != anchor.id,
+        Event.timestamp >= lower,
+        Event.timestamp <= upper,
+    )
+    if anchor.source:
+        base = base.where(Event.source == anchor.source)
+    before = list(
+        c.db.scalars(
+            base.where(Event.timestamp < anchor.timestamp)
+            .order_by(Event.timestamp.desc(), Event.id.desc())
+            .limit(10)
+        )
+    )
+    after = list(
+        c.db.scalars(
+            base.where(Event.timestamp >= anchor.timestamp)
+            .order_by(Event.timestamp, Event.id)
+            .limit(10)
+        )
+    )
+    return {
+        "source_scoped": bool(anchor.source),
+        "items": [
+            fields(item, ("external_id",))
+            for item in [*reversed(before), anchor, *after]
+        ],
+    }
 
 
 def sheet(rows):
@@ -503,22 +658,86 @@ def records(
     kind: str,
     limit: int = Query(100, ge=1, le=250),
     offset: int = Query(0, ge=0, le=100000),
+    compact: bool = False,
     c=Depends(context),
 ):
     if kind not in PAGE_KINDS:
         raise HTTPException(404, "Unknown record type.")
     if kind == "audit" and c.role != "owner" and not c.demo:
         raise HTTPException(403, "Workspace owner access required.")
-    return [
-        fields(r, ()) | {"data": {k: v for k, v in r.data.items() if k != "signature"}}
-        for r in c.db.scalars(
-            select(Record)
-            .where(Record.workspace == c.ws.id, Record.kind == kind)
-            .order_by(Record.created.desc())
-            .offset(offset)
-            .limit(limit)
-        )
-    ]
+    rows = c.db.scalars(
+        select(Record)
+        .where(Record.workspace == c.ws.id, Record.kind == kind)
+        .order_by(Record.created.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    return [record_payload(item, compact) for item in rows]
+
+
+_MODEL_COMPARISON_FIELDS = {
+    "binary_precision",
+    "binary_recall",
+    "binary_f1",
+    "false_positive_rate",
+    "false_negative_rate",
+    "pr_auc_average_precision",
+    "f1_macro",
+    "features",
+    "feature_recipe",
+    "hyperparameters",
+    "training_seconds",
+    "inference_ms_per_window",
+    "inference_ms_per_flow",
+    "evaluation_split",
+    "evaluation_method",
+}
+
+
+def record_payload(item, compact=False):
+    data = {k: v for k, v in item.data.items() if k != "signature"}
+    if compact and item.kind == "models":
+        keep = {
+            "algorithm",
+            "pipeline",
+            "dataset_id",
+            "dataset_name",
+            "artifact_bytes",
+            "validation_selection",
+        }
+        measurements = data.get("evaluation", {})
+        data = {k: v for k, v in data.items() if k in keep}
+        data["evaluation"] = {
+            k: v for k, v in measurements.items() if k in _MODEL_COMPARISON_FIELDS
+        }
+    elif compact and item.kind == "datasets":
+        data = {
+            k: v
+            for k, v in data.items()
+            if k
+            in {
+                "pipeline",
+                "version",
+                "source",
+                "windows",
+                "events",
+                "window_seconds",
+                "previous_version_id",
+            }
+        }
+    return fields(item) | {"data": data}
+
+
+@app.get(PREFIX + "/records/{kind}/{ident}")
+def record_detail(kind: str, ident: str, c=Depends(context)):
+    if kind not in PAGE_KINDS:
+        raise HTTPException(404, "Unknown record type.")
+    if kind == "audit" and c.role != "owner" and not c.demo:
+        raise HTTPException(403, "Workspace owner access required.")
+    item = studio.scoped(c, kind, ident)
+    return fields(item) | {
+        "data": {k: v for k, v in item.data.items() if k != "signature"}
+    }
 
 
 @app.post(PREFIX + "/applications/{ident}/rules", status_code=201)

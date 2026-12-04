@@ -1,9 +1,14 @@
 """Reproduce the isolated application benchmark in the private demonstration registry."""
 
+import argparse
 from collections import defaultdict
 from datetime import datetime, timezone
 import hashlib
 import json
+from time import perf_counter_ns
+
+import numpy as np
+from threadpoolctl import threadpool_limits
 
 from sqlalchemy import select
 
@@ -179,5 +184,123 @@ def run():
         db.commit()
 
 
+def score_deployed(artifact, rows):
+    scores, flags, times = [], [], []
+    with threadpool_limits(limits=1):
+        ml.predict(artifact, rows[:1])
+        for row in rows:
+            start = perf_counter_ns()
+            prediction = ml.predict(artifact, [row])[0]
+            times.append((perf_counter_ns() - start) / 1_000_000)
+            scores.append(prediction["score"])
+            flags.append(prediction["flagged"])
+    metrics = ml.evaluation_details(
+        np.array([r["label"] != "normal" for r in rows]),
+        np.asarray(scores),
+        np.asarray(flags),
+        rows,
+        artifact["features"],
+        "normal",
+    )
+    return {
+        **metrics,
+        "inference_p50_ms": float(np.median(times)),
+        "inference_p95_ms": float(np.quantile(times, 0.95)),
+        "evaluation_windows": len(rows),
+    }
+
+
+def compare_registered(only_missing=False):
+    """Score the historical and selected signed artifacts on identical synthetic windows."""
+    cohorts = None
+    with Demo() as db:
+        report = []
+        for index, name in enumerate(NAMES):
+            app = db.scalar(
+                select(Application).where(
+                    Application.workspace == "synthetic-demo", Application.name == name
+                )
+            )
+            models = list(
+                db.scalars(
+                    select(Record).where(
+                        Record.workspace == app.workspace,
+                        Record.app_id == app.id,
+                        Record.kind == "models",
+                    )
+                )
+            )
+            historical = next(
+                m
+                for m in models
+                if not m.data.get("protocol")
+                and m.data.get("algorithm") == "isolation_forest"
+            )
+            selected = next(
+                m
+                for m in models
+                if m.data.get("protocol") == PROTOCOL
+                and m.data.get("validation_selection")
+            )
+            if only_missing and selected.data.get("same_window_comparison"):
+                continue
+            if cohorts is None:
+                cohorts = prepare()
+            rows = [{**r, "app_id": app.id} for r in cohorts[index]["evaluation"][1]]
+            outcomes = {}
+            for role, model in {"previous": historical, "selected": selected}.items():
+                artifact = artifacts.load(model.id, model.data["signature"])
+                outcomes[role] = {
+                    "model_id": model.id,
+                    "algorithm": model.data["algorithm"],
+                    **score_deployed(artifact, rows),
+                }
+            result = {
+                "application": name,
+                "source": "independent synthetic evaluation seed 431",
+                "window_seconds": 300,
+                **outcomes,
+            }
+            selected.data = {
+                **selected.data,
+                "same_window_comparison": {
+                    **result,
+                    **{
+                        role: {
+                            k: v
+                            for k, v in m.items()
+                            if k
+                            not in (
+                                "pr_curve",
+                                "roc_curve",
+                                "threshold_analysis",
+                                "false_positive_examples",
+                                "false_negative_examples",
+                            )
+                        }
+                        for role, m in outcomes.items()
+                    },
+                },
+            }
+            report.append(result)
+        db.commit()
+        if only_missing:
+            if report:
+                print(
+                    "Saved same-window comparisons for",
+                    len(report),
+                    "application sandboxes.",
+                )
+        else:
+            print(json.dumps(report, allow_nan=False))
+
+
 if __name__ == "__main__":
-    run()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compare", action="store_true")
+    args = parser.parse_args()
+    if args.compare:
+        compare_registered()
+    else:
+        run()
+        compare_registered(only_missing=True)

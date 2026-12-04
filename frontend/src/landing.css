@@ -158,3 +158,7 @@
  .sl-footer {gap:9px}
 }
 @media(prefers-reduced-motion:reduce){.sl-home *,.sl-home *::after {animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+.sl-brand img { transition:transform 180ms ease-out; }
+.sl-brand:hover img,.sl-brand:focus-visible img { transform:rotate(-8deg) scale(1.08); }
+@media(prefers-reduced-motion:reduce) { .sl-brand img { transition:none; transform:none; } }

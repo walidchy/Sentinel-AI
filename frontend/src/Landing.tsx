@@ -1,6 +1,7 @@
 ﻿/// <reference types="vite/client" />
 import { useEffect, useState } from "react"
 import { Activity, AudioLines, Boxes, Braces, ChevronDown, CircleHelp, Code2, Database, FileSearch, Layers3, Menu, Moon, Pause, Play, ScanLine, Server, ShieldCheck, Sun, X } from "lucide-react"
+import {currentLanguage,persistLanguage} from "./i18n"
 import "./landing.css"
 
 type Translate = (en:string,fr:string)=>string
@@ -74,12 +75,12 @@ function Monitor({t}:{t:Translate}) {
 }
 
 export default function Landing() {
-  const [fr,setFr]=useState(()=>localStorage.getItem("sentinel-public-language")==="fr")
+  const [fr,setFr]=useState(()=>currentLanguage()==="fr")
   const [light,setLight]=useState(()=>localStorage.getItem("sentinel-public-theme")==="light")
   const [menu,setMenu]=useState(false)
   const t:Translate=(en,french)=>fr?french:en
   function toggleTheme(){setLight(!light);localStorage.setItem("sentinel-public-theme",light?"dark":"light")}
-  function toggleLanguage(){setFr(!fr);localStorage.setItem("sentinel-public-language",fr?"en":"fr")}
+  function toggleLanguage(){setFr(!fr);persistLanguage(fr?"en":"fr")}
   const sections=[
     {icon:Boxes,title:t("Connect an application","Connecter une application"),text:t("Give each integration a scoped credential and send structured HTTP, authentication, or application events.","Attribuez un identifiant à chaque intégration pour envoyer des événements HTTP, applicatifs ou d’authentification.")},
     {icon:ScanLine,title:t("Examine the signal","Examiner le signal"),text:t("Compare activity windows with historical patterns. Follow matched rules and model scores back to their supporting observations.","Comparez les fenêtres d’activité à l’historique et examinez les observations associées aux règles et aux scores des modèles.")},

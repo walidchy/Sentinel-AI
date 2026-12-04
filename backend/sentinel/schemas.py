@@ -58,8 +58,7 @@ class Batch(Form):
     events: list[InputEvent] = Field(min_length=1, max_length=200)
 
 
-class RuleForm(Form):
-    name: str = Field(min_length=1, max_length=100)
+class RuleCondition(Form):
     feature: Literal[
         "failed_auth_count",
         "denied_count",
@@ -69,7 +68,15 @@ class RuleForm(Form):
         "client_error_ratio",
         "max_route_share",
     ]
-    threshold: float = Field(gt=0, le=600000)
+    threshold: float = Field(ge=0, le=600000)
+    comparison: Literal["gte", "lte"] = "gte"
+
+
+class RuleForm(RuleCondition):
+    name: str = Field(min_length=1, max_length=100)
+    conditions: list[RuleCondition] = Field(default_factory=list, max_length=4)
+    match: Literal["all", "any"] = "all"
+    notify: bool = True
     severity: Literal["low", "medium", "high", "critical"] = "high"
     window_seconds: Literal[60, 300, 900] = 300
     cooldown_minutes: int = Field(default=15, ge=0, le=1440)

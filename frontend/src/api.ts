@@ -32,8 +32,8 @@ export async function download(path:string,name:string){
   link.href=url;link.download=name;link.click()
   setTimeout(()=>URL.revokeObjectURL(url),1000)
 }
-export function useData<T>(path:string,refetchInterval:number|false=false){
-  return useQuery({queryKey:[scope(),path],queryFn:()=>api<T>(path),refetchInterval,retry:false})
+export function useData<T>(path:string,refetchInterval:number|false=false,enabled=true){
+  return useQuery({queryKey:[scope(),path],queryFn:()=>api<T>(path),refetchInterval,enabled,retry:false})
 }
 export function useEventStream(enabled:boolean){
   const [connected,setConnected]=useState(false)

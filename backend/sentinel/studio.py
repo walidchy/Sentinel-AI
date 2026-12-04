@@ -13,7 +13,7 @@ from pydantic import Field, ValidationError
 from sqlalchemy import select
 
 from . import artifacts, ml
-from .db import Application, DatasetRows, Event, Main, Record, fields, record
+from .db import Application, DatasetRows, Event, Main, Record, fields, now, record
 from .schemas import DatasetForm, InputEvent, Training
 from .security import context
 from .monitoring import floor_time, ingest, normalized
@@ -251,6 +251,9 @@ def fit(db, dataset, form, progress=None):
             {"feature": rule.data["feature"], "threshold": rule.data["threshold"]}
             for rule in rules
             if rule.data.get("enabled")
+            and not rule.data.get("conditions")
+            and rule.data.get("comparison", "gte") == "gte"
+            and rule.data["threshold"] > 0
             and rule.data["window_seconds"] == dataset.data["window_seconds"]
         ]
     if progress:
@@ -384,30 +387,58 @@ def cancel(ident: str, c=Depends(context)):
     return fields(job)
 
 
-@router.post("/models/{ident}/activate")
-def activate(ident: str, c=Depends(context)):
-    c.require("owner")
+def deployable_model(c, ident):
     model = scoped(c, "models", ident)
-    if (
-        model.data.get("pipeline") != "application"
-        or not model.data["evaluation"]["deployable"]
-    ):
+    if model.data.get("pipeline") != "application" or not model.data.get(
+        "evaluation", {}
+    ).get("deployable"):
         raise HTTPException(
             422, "Model is incompatible with application-event deployment."
         )
     app = application(c, model.app_id, True)
+    c.db.refresh(model, with_for_update=True)
     if app.archived:
         raise HTTPException(409, "Application is archived.")
     try:
         artifacts.load(model.id, model.data["signature"])
-    except (ValueError, OSError):
+    except (ValueError, OSError, KeyError):
         raise HTTPException(409, "Trusted artifact unavailable.") from None
+    return model, app
+
+
+@router.post("/models/{ident}/approve")
+def approve(ident: str, c=Depends(context)):
+    c.require("owner")
+    model, _ = deployable_model(c, ident)
+    if model.status == "evaluated":
+        model.data = {**model.data, "approved_at": now(), "approved_by": c.user}
+        model.status = "approved"
+        c.audit("Model approved", ident)
+        c.db.commit()
+    return {"state": model.status}
+
+
+@router.post("/models/{ident}/activate")
+def activate(ident: str, c=Depends(context)):
+    c.require("owner")
+    model, app = deployable_model(c, ident)
+    if model.status not in ("approved", "active", "archived"):
+        raise HTTPException(409, "Approve the evaluated model before activation.")
     previous = app.active_model
-    if previous and previous != model.id:
-        c.db.get(Record, previous).status = "archived"
+    if previous == model.id:
+        return {"active_model": ident, "previous": previous}
+    if previous:
+        old = c.db.get(Record, previous)
+        if old and old.app_id == app.id and old.workspace == app.workspace:
+            old.status = "archived"
+    rollback = model.status == "archived"
+    model.data = {**model.data, "last_activated_at": now()}
     app.active_model = model.id
     model.status = "active"
-    c.audit("Model activation", {"model": ident, "previous": previous})
+    c.audit(
+        "Model rollback" if rollback else "Model activation",
+        {"model": ident, "previous": previous},
+    )
     c.db.commit()
     return {"active_model": ident, "previous": previous}
 
@@ -417,14 +448,19 @@ def remove_dataset(ident: str, c=Depends(context)):
     c.require("owner")
     ds = scoped(c, "datasets", ident, True)
     if any(
-        r.data.get("dataset_id") == ident or r.data.get("dataset") == ident
+        r.data.get("dataset_id") == ident
+        or r.data.get("dataset") == ident
+        or r.data.get("previous_version_id") == ident
         for r in c.db.scalars(
             select(Record).where(
-                Record.workspace == c.ws.id, Record.kind.in_(["models", "jobs"])
+                Record.workspace == c.ws.id,
+                Record.kind.in_(["models", "jobs", "datasets"]),
             )
         )
     ):
-        raise HTTPException(409, "A training record references this version.")
+        raise HTTPException(
+            409, "An experiment or dataset version references this version."
+        )
     c.audit("Dataset deleted", ident)
     c.db.delete(ds)
     c.db.commit()

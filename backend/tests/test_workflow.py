@@ -32,7 +32,16 @@ def test_owner_to_model_to_incident_report(environment):
         "password": "a long owner password",
         "workspace": "Testing",
     }
-    assert client.post("/api/v1/auth/register", json=owner).status_code == 201
+    registration = client.post("/api/v1/auth/register", json=owner)
+    assert registration.status_code == 201
+    cookie = registration.headers["Set-Cookie"].lower()
+    assert "httponly" in cookie and "samesite=strict" in cookie
+    oversized = client.post(
+        "/api/v1/ingest/events",
+        content='{"oversized":"' + ("x" * 270000) + '"}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert oversized.status_code == 413
     app = client.post(
         "/api/v1/applications", json={"name": "Billing sandbox", "framework": "FastAPI"}
     )
@@ -64,6 +73,10 @@ def test_owner_to_model_to_incident_report(environment):
     ).json()["duplicates"] == len(batch)
     observed = client.get("/api/v1/events").json()["items"]
     assert all(e["route"] == "/api/v1/orders/{id}" for e in observed)
+    event_id = observed[0]["id"]
+    nearby = client.get(f"/api/v1/events/{event_id}/timeline").json()["items"]
+    assert event_id in {e["id"] for e in nearby}
+    assert all(e["app_id"] == app_id and "external_id" not in e for e in nearby)
     interval = {
         "start": start.isoformat(),
         "end": start.isoformat(),
@@ -108,7 +121,54 @@ def test_owner_to_model_to_incident_report(environment):
         time.sleep(0.05)
     assert jobs[0]["status"] == "completed", jobs
     model = jobs[0]["data"]["model"]
+    assert client.post(f"/api/v1/models/{model}/activate").status_code == 409
+    assert client.post(f"/api/v1/models/{model}/approve").json()["state"] == "approved"
     assert client.post(f"/api/v1/models/{model}/activate").status_code == 200
+    found = client.get("/api/v1/search", params={"q": "Billing"})
+    assert any(r["id"] == app_id for r in found.json())
+    assert client.get("/api/v1/search", params={"q": "%%"}).json() == []
+    view = client.put(
+        "/api/v1/event-views",
+        json={
+            "name": "Failures",
+            "filters": {
+                "app_id": app_id,
+                "method": "POST",
+                "auth_result": "failure",
+                "days": 7,
+            },
+        },
+    ).json()
+    assert client.get("/api/v1/event-views").json()[0]["id"] == view["id"]
+    assert client.get("/api/v1/events", params=view["filters"]).json()["items"] == []
+    assert (
+        client.post(
+            "/api/v1/training",
+            json={"dataset": ds.json()["id"], "algorithm": "statistical"},
+        ).status_code
+        == 202
+    )
+    for _ in range(100):
+        next_job = client.get("/api/v1/records/jobs").json()[0]
+        if next_job["status"] not in ("queued", "running"):
+            break
+        time.sleep(0.05)
+    assert next_job["status"] == "completed"
+    replacement = next_job["data"]["model"]
+    assert client.post(f"/api/v1/models/{replacement}/approve").status_code == 200
+    assert (
+        client.post(f"/api/v1/models/{replacement}/activate").json()["previous"]
+        == model
+    )
+    assert (
+        client.post(f"/api/v1/models/{model}/activate").json()["previous"]
+        == replacement
+    )
+    assert any(
+        row["name"] == "Model rollback"
+        for row in client.get("/api/v1/records/audit").json()
+    )
+
     failures = [
         {
             "event_id": f"auth-{i}",
@@ -126,6 +186,16 @@ def test_owner_to_model_to_incident_report(environment):
         ).json()["accepted"]
         == 10
     )
+    triggered = client.get("/api/v1/events", params=view["filters"]).json()["items"]
+    assert (
+        not triggered
+    )  # The generated failures use the InputEvent default GET method.
+    model_view = client.get(f"/api/v1/records/models/{model}").json()
+    assert "signature" not in model_view["data"]
+    compact = client.get("/api/v1/records/models", params={"compact": True}).json()
+    summary = next(row["data"] for row in compact if row["id"] == model)
+    assert "training_seconds" in summary["evaluation"]
+    assert "monitoring" not in summary and "signature" not in summary
     alerts = client.get("/api/v1/records/alerts").json()
     ids = [alert["id"] for alert in alerts if alert["data"]["method"] == "rule"]
     assert (
@@ -233,6 +303,13 @@ def test_owner_to_model_to_incident_report(environment):
     owner.update(email="second@example.test", workspace="Other workspace")
     assert client.post("/api/v1/auth/register", json=owner).status_code == 201
     assert client.get("/api/v1/applications").json() == []
+    assert client.get("/api/v1/search", params={"q": "Billing"}).json() == []
+    assert client.get("/api/v1/event-views").json() == []
+    assert client.get(f"/api/v1/events/{event_id}/timeline").status_code == 404
+    assert client.delete("/api/v1/event-views/" + view["id"]).status_code == 404
+    assert client.get(f"/api/v1/records/models/{model}").status_code == 404
+    assert client.post(f"/api/v1/models/{model}/approve").status_code == 404
+
     assert client.get("/api/v1/incidents/" + incident["id"] + "/pdf").status_code == 404
     assert (
         client.post("/api/v1/alerts/acknowledge", json={"ids": ids}).status_code == 404
@@ -263,3 +340,32 @@ def test_artifact_signature_is_verified_before_deserialization(
     monkeypatch.setattr(artifacts.joblib, "load", fail)
     with pytest.raises(ValueError, match="integrity"):
         artifacts.load(model, "00" * 32)
+
+
+def test_rule_conditions_preserve_legacy_and_support_bounded_compounds(environment):
+    from sentinel.monitoring import measure_conditions
+
+    window = {"failed_auth_count": 9, "request_count": 23}
+    base = {"feature": "failed_auth_count", "threshold": 8}
+    assert measure_conditions(base, window)[0]
+    compound = {
+        **base,
+        "conditions": [
+            {"feature": "request_count", "threshold": 12, "comparison": "lte"}
+        ],
+    }
+    matched, evidence = measure_conditions(compound, window)
+    assert not matched and [e["matched"] for e in evidence] == [True, False]
+    assert measure_conditions({**compound, "match": "any"}, window)[0]
+
+
+def test_network_threshold_obeys_validation_budget_and_score_ties(environment):
+    import numpy as np
+    from sentinel.network import validation_threshold
+
+    scores = np.array([0.95, 0.8, 0.8, 0.72, 0.6, 0.5])
+    truth = np.array([True, True, False, True, False, False])
+    threshold = validation_threshold(scores, truth, 0.20)
+    assert threshold == 0.95
+    assert (scores >= threshold).tolist() == [True, False, False, False, False, False]
+    assert validation_threshold(scores, truth, 0.35) == 0.72
