@@ -16,3 +16,9 @@ button,input,select,textarea { font: inherit; }
 .recovery-code { display:block; overflow-wrap:anywhere; padding:12px; border:1px solid; margin:15px 0; font-family:monospace; }
 .entry-error { color:#ffabb0; }
 .loading { min-height:30vh; display:flex; align-items:center; justify-content:center; gap:10px; color:#76ddc8; }
+
+.loading img { width:28px; height:28px; animation:sentinel-loading 1.25s ease-in-out infinite alternate; }
+.problem-card img { width:42px; display:block; margin-bottom:16px; }
+.problem-actions { display:flex; gap:14px; flex-wrap:wrap; align-items:center; }
+@keyframes sentinel-loading { from { opacity:.55; scale:.9; } to { opacity:1; scale:1; } }
+@media(prefers-reduced-motion:reduce){.loading img{animation:none}}

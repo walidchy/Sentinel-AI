@@ -4,8 +4,8 @@ import {BrowserRouter, Link, Navigate, Route, Routes, useNavigate, useParams} fr
 import {QueryClient, QueryClientProvider, useQueryClient} from '@tanstack/react-query'
 import {useForm} from 'react-hook-form'
 import {z} from 'zod'
-import {Activity, LockKeyhole} from 'lucide-react'
-import {api,useData} from './api'
+import {LockKeyhole} from 'lucide-react'
+import {api,ApiError,useData} from './api'
 import type {Me} from './ui'
 import Landing from './Landing'
 import './base.css'
@@ -58,14 +58,18 @@ function Demo(){
   return <Loading/>
 }
 
-function Loading(){return <div className="loading" role="status"><Activity size={22}/> Loading Sentinel AI</div>}
+function Loading(){return <div className="loading" role="status"><img src="/sentinel.svg" alt=""/> Loading Sentinel AI</div>}
+function Problem({status,retry,message}:{status?:number,retry?:()=>void,message?:string}){
+  const title=({401:'Sign in to continue',403:'Access restricted',404:'Page not found',500:'Something went wrong',503:'Service temporarily unavailable'} as Record<number,string>)[status||0] || (navigator.onLine?'Connection interrupted':'You’re offline')
+  return <main className="identity"><section className="identity-card problem-card"><img src="/sentinel.svg" alt=""/>{status&&<small>HTTP {status}</small>}<h1>{title}</h1>{message&&<p role="alert">{message}</p>}<div className="problem-actions">{retry&&status!==401&&<button className="entry-button" onClick={retry}>Try again</button>}{status===401&&<Link className="entry-button" to="/login">Sign in</Link>}<Link to="/">Back to Sentinel AI</Link></div></section></main>
+}
 function Console(){
   const {page='overview'}=useParams()
   const me=useData<Me>('/me')
   const nav=useNavigate()
   const cache=useQueryClient()
   if(me.isPending)return <Loading/>
-  if(!me.data)return <main className="identity"><section className="identity-card"><h1>Workspace unavailable</h1><p role="alert">{me.error?.message}</p><Link to="/login">Sign in</Link> · <Link to="/">Home</Link></section></main>
+  if(!me.data)return <Problem status={me.error instanceof ApiError?me.error.status:undefined} message={me.error?.message} retry={()=>void me.refetch()}/>
   const member=me.data
   async function logout(){
     if(!member.demo) await api('/auth/logout','POST').catch(()=>{})
@@ -90,5 +94,5 @@ createRoot(document.getElementById('root')!).render(<QueryClientProvider client=
   <Route path="/docs" element={<Docs/>}/>
   <Route path="/console" element={<Navigate to="/console/overview" replace/>}/>
   <Route path="/console/:page" element={<Console/>}/>
-  <Route path="*" element={<main className="identity"><section className="identity-card"><h1>Page not found</h1><Link to="/">Back to Sentinel AI</Link></section></main>}/>
+  <Route path="*" element={<Problem status={404}/>}/>
 </Routes></Suspense></BrowserRouter></QueryClientProvider>)

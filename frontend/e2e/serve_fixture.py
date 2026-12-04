@@ -35,9 +35,24 @@ def run_fixture():
                 env={**os.environ, "DATABASE_URL": url, "DEMO_DATABASE_URL": ""},
                 check=True,
             )
+        screenshots = os.getenv("SENTINEL_SCREENSHOTS") == "1"
         subprocess.run(
-            [sys.executable, "-m", "sentinel.demo", "--events", "3600"], check=True
+            [
+                sys.executable,
+                "-m",
+                "sentinel.demo",
+                "--events",
+                "51000" if screenshots else "3600",
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
         )
+        if screenshots:
+            subprocess.run(
+                [sys.executable, "-m", "sentinel.experiment"],
+                check=True,
+                stdout=subprocess.DEVNULL,
+            )
         uvicorn.run("sentinel.main:app", host="127.0.0.1", port=7891, access_log=False)
 
 

@@ -8,13 +8,17 @@ function headers():Record<string,string>{
   const workspace=sessionStorage.getItem('sentinel-workspace')
   return workspace?{'X-Workspace-ID':workspace}:{}
 }
+export class ApiError extends Error {
+  readonly status:number
+  constructor(message:string,status:number){super(message);this.status=status}
+}
 async function request(path:string,method='GET',body?:unknown){
   const h=headers()
   if(body!==undefined)h['Content-Type']='application/json'
   const response=await fetch('/api/v1'+path,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body)})
   if(!response.ok){
     const data=await response.json().catch(()=>({}))
-    throw new Error(typeof data.detail==='string'?data.detail:'Request failed ('+response.status+').')
+    throw new ApiError(typeof data.detail==='string'?data.detail:'Request failed ('+response.status+').',response.status)
   }
   return response
 }

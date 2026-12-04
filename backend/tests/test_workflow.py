@@ -1,3 +1,4 @@
+import json
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
@@ -191,6 +192,42 @@ def test_owner_to_model_to_incident_report(environment):
     assert (
         client.post("/api/v1/ingest/events", json=batch[0], headers=headers).status_code
         == 401
+    )
+    older = {
+        **batch[0],
+        "event_id": "expired-test-fixture",
+        "timestamp": (start - timedelta(days=2)).isoformat(),
+    }
+    payload = {
+        "name": "Retained sample",
+        "format": "json",
+        "content": json.dumps([older, older]),
+    }
+    response = client.post(f"/api/v1/applications/{app_id}/events/import", json=payload)
+    assert response.status_code == 201
+    assert response.json() == {"accepted": 1, "duplicates": 1}
+    assert client.post(
+        f"/api/v1/applications/{app_id}/events/import", json=payload
+    ).json() == {"accepted": 0, "duplicates": 2}
+    assert client.post("/api/v1/retention?days=1").status_code == 200
+    version = client.get("/api/v1/operations/preferences").json()
+    assert (
+        client.put(
+            "/api/v1/operations/preferences",
+            json={**version, "scheduled_retention": True},
+        ).status_code
+        == 200
+    )
+    from sentinel.operations import cleanup
+
+    cleanup()
+    response = client.get(
+        "/api/v1/events", params={"days": 7, "end": older["timestamp"]}
+    )
+    assert response.json()["items"] == []
+    assert any(
+        x["name"] == "Scheduled retention cleanup"
+        for x in client.get("/api/v1/records/audit").json()
     )
     assert client.post("/api/v1/auth/logout").status_code == 200
     owner.update(email="second@example.test", workspace="Other workspace")

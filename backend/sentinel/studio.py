@@ -16,7 +16,8 @@ from . import artifacts, ml
 from .db import Application, DatasetRows, Event, Main, Record, fields, record
 from .schemas import DatasetForm, InputEvent, Training
 from .security import context
-from .monitoring import floor_time, normalized
+from .monitoring import floor_time, ingest, normalized
+from .live import notify
 
 router = APIRouter(prefix="/api/v1")
 executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sentinel-training")
@@ -156,7 +157,7 @@ class ImportForm(DatasetForm):
     mapping: dict[str, str] = Field(default_factory=dict, max_length=20)
 
 
-def parse_import(form, app):
+def parse_import(form, maximum=MAX_EVENTS):
     try:
         raw = (
             csv.DictReader(io.StringIO(form.content))
@@ -169,7 +170,7 @@ def parse_import(form, app):
         seen = set()
         duplicates = 0
         for index, row in enumerate(raw):
-            if index >= MAX_EVENTS or not isinstance(row, dict):
+            if index >= maximum or not isinstance(row, dict):
                 raise ValueError()
             row = {form.mapping.get(k, k): v for k, v in row.items()}
             label = row.pop("label", None)
@@ -178,7 +179,6 @@ def parse_import(form, app):
                 duplicates += 1
                 continue
             seen.add(item.event_id)
-            data = normalized(app, item)
             if label:
                 if not isinstance(label, str) or label not in {
                     "normal",
@@ -188,8 +188,7 @@ def parse_import(form, app):
                     "other suspicious",
                 }:
                     raise ValueError()
-                data["label"] = label
-            clean.append(data)
+            clean.append((item, label))
         return clean, duplicates
     except (ValueError, TypeError, KeyError, csv.Error, ValidationError) as exc:
         raise HTTPException(
@@ -202,7 +201,10 @@ def parse_import(form, app):
 def import_data(ident: str, form: ImportForm, c=Depends(context)):
     c.require("owner", "analyst")
     app = application(c, ident)
-    events, dups = parse_import(form, app)
+    parsed, dups = parse_import(form)
+    events = [
+        {**normalized(app, item), "label": label or None} for item, label in parsed
+    ]
     if not events:
         raise HTTPException(422, "Dataset is empty.")
     ds = make_dataset(
@@ -211,6 +213,26 @@ def import_data(ident: str, form: ImportForm, c=Depends(context)):
     c.audit("Dataset imported", ds.id)
     c.db.commit()
     return fields(ds)
+
+
+@router.post("/applications/{ident}/events/import", status_code=201)
+def import_events(ident: str, form: ImportForm, c=Depends(context)):
+    c.require("owner", "analyst")
+    parsed, duplicates = parse_import(form, maximum=200)
+    if not parsed:
+        raise HTTPException(422, "Provide at least one structured event.")
+    if any(label for _, label in parsed):
+        raise HTTPException(422, "Labels are accepted only in dataset imports.")
+    app = application(c, ident, True)
+    if app.archived:
+        raise HTTPException(409, "This application is archived.")
+    counts = ingest(c.db, app, [event for event, _ in parsed])
+    counts["duplicates"] += duplicates
+    c.audit("Structured events imported", {"application": app.id, **counts})
+    c.db.commit()
+    if counts["accepted"]:
+        notify(c.ws.id)
+    return counts
 
 
 def fit(db, dataset, form, progress=None):

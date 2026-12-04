@@ -151,7 +151,21 @@ def health():
 
 
 def app_public(a):
-    return {**fields(a, ("key_hash",)), "credential_active": bool(a.key_hash)}
+    if a.archived:
+        health = "archived"
+    elif not a.last_seen:
+        health = "waiting for telemetry"
+    elif datetime.fromisoformat(a.last_seen) < datetime.now(timezone.utc) - timedelta(
+        hours=1
+    ):
+        health = "telemetry stale"
+    else:
+        health = "receiving telemetry"
+    return {
+        **fields(a, ("key_hash",)),
+        "credential_active": bool(a.key_hash),
+        "health": health,
+    }
 
 
 @app.get(PREFIX + "/applications")

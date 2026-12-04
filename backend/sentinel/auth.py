@@ -103,6 +103,7 @@ def logout(request: Request, response: Response, db=Depends(database)):
 def me(c=Depends(context)):
     return {
         "name": c.name,
+        "user_id": c.user,
         "workspace": c.ws.name,
         "workspace_id": c.ws.id,
         "role": c.role,

@@ -3,8 +3,8 @@ import {useQueryClient} from '@tanstack/react-query'
 import * as Dialog from '@radix-ui/react-dialog'
 import {X} from 'lucide-react'
 
-export type App={id:string,name:string,framework:string,environment:string,count:number,last_seen:string|null,credential_active:boolean,archived:boolean}
-export type Me={name:string,workspace:string,workspace_id:string,role:string,demo:boolean,retention:number}
+export type App={id:string,name:string,framework:string,environment:string,count:number,last_seen:string|null,health?:string,credential_active:boolean,archived:boolean}
+export type Me={user_id:string,name:string,workspace:string,workspace_id:string,role:string,demo:boolean,retention:number}
 export type Entry={id:string,name:string,status:string,created:string,app_id:string,data:Record<string,unknown>}
 export type Event={id:string,timestamp:string,route:string,method:string,status:number,duration_ms:number,source:string,severity:string}
 export const str=(v:unknown)=>String(v??'')

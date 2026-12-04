@@ -54,7 +54,7 @@ function Assignee({value}:{value:string}){
 function Details({r,kind,apps,me,close}:{r:Entry,kind:string,apps:App[],me:Me,close:()=>void}){
   const d=r.data
   const edit=writable(me)
-  if(kind==='models')return <ModelDetails entry={r} me={me}/>
+  if(kind==='models')return <ModelDetails entry={r} me={me} appName={apps.find(a=>a.id===r.app_id)?.name}/>
   if(kind==='rules')return edit?<RuleForm item={r} apps={apps} done={close}/>:<Values values={d}/>
   if(kind==='alerts')return <><p><Badge value={d.severity}/> <Badge value={r.status}/></p><p>{str(d.explanation??d.recommendation)}</p><Values values={{method:d.method,'Risk score':d.risk,'Observed value':d.observed,threshold:d.threshold,feedback:d.feedback}}/>
     {Array.isArray(d.evidence)&&<Json value={d.evidence}/>}<h3>Related events</h3>{Array.isArray(d.events)&&d.events.slice(0,8).map(id=><Evidence id={str(id)} key={str(id)}/>)}<Timeline data={d.timeline}/>
@@ -77,15 +77,17 @@ export default function Records({page,apps,me}:{page:string,apps:App[],me:Me}){
   const q=useData<Entry[]>('/records/'+kind,['jobs','alerts','notifications'].includes(kind)?5000:false)
   const detail=q.data?.find(r=>r.id===id)
   const [checked,setChecked]=useState<string[]>([])
+  const [compare,setCompare]=useState<string[]>([])
   const models=kind==='models'
   const label:Record<string,string>={datasets:'Add dataset',rules:'Create rule',incidents:'Create incident',reports:'Generate report'}
   const data=q.data?.filter(r=>r.name.toLowerCase().includes(search.toLowerCase())&&(!pipeline||r.data.pipeline===pipeline))||[]
   return <><Head title={titles[page]} description={models?'Inspect measured experiments and their dataset provenance.':undefined}>{writable(me)&&label[page]&&<button className="btn primary" onClick={()=>setCreate(true)}>{label[page]}</button>}{models&&<Link className="btn" to="/console/studio">ML Studio</Link>}</Head>
     <section className="panel"><div className="toolbar"><input aria-label="Search records" placeholder={'Search '+titles[page].toLowerCase()} value={search} onChange={e=>setSearch(e.target.value)}/>{models&&<select aria-label="Detection pipeline" onChange={e=>setPipeline(e.target.value)}><option value="">All pipelines</option><option value="application">Application behavior</option><option value="network">Network benchmark</option></select>}</div>
     {page==='alerts'&&writable(me)&&checked.length>0&&<Action label={'Acknowledge selected ('+checked.length+')'} submit={async()=>{await api('/alerts/acknowledge','POST',{ids:checked});setChecked([])}}/>}
+    {page==='comparison'&&compare.length>0&&<div className="comparison-grid" aria-label="Selected experiment metrics">{data.filter(r=>compare.includes(r.id)).map(r=>{const m=obj(r.data.evaluation);return <article className="compare-model" key={r.id}><h3>{r.name}</h3><small>{str(m.evaluation_split??r.data.dataset_name)}</small>{Object.entries({Precision:m.binary_precision,Recall:m.binary_recall,F1:m.binary_f1,'False-positive rate':m.false_positive_rate}).map(([label,value])=>typeof value==='number'&&<label key={label}>{label} <span>{pct(value)}</span><meter min={0} max={1} value={value}/></label>)}</article>})}</div>}
     <Alert text={q.error?.message}/>{data.length?<Table heads={models?['Experiment','Pipeline','Status','F1','False-positive rate','Details']:['Name','Status','Application','Created','Details']}>{data.map(r=>{
       const m=obj(r.data.evaluation)
-      return <tr key={r.id}><td>{page==='alerts'&&writable(me)&&['new','reopened'].includes(r.status)&&<input type="checkbox" aria-label={'Select '+r.name} checked={checked.includes(r.id)} onChange={e=>setChecked(e.target.checked?[...checked,r.id].slice(0,100):checked.filter(id=>id!==r.id))}/>}<button className="text-button" onClick={()=>setId(r.id)}>{r.name}</button>{models&&<small>{str(r.data.dataset_name)}</small>}</td>{models?<><td><Badge value={r.data.pipeline}/></td><td><Badge value={r.status}/></td><td>{pct(m.f1_macro??m.binary_f1)}</td><td>{pct(m.false_positive_rate)}</td></>:<><td><Badge value={r.status}/></td><td>{apps.find(a=>a.id===r.app_id)?.name||'Workspace'}</td><td>{time(r.created)}</td></>}
+      return <tr key={r.id}><td>{page==='alerts'&&writable(me)&&['new','reopened'].includes(r.status)&&<input type="checkbox" aria-label={'Select '+r.name} checked={checked.includes(r.id)} onChange={e=>setChecked(e.target.checked?[...checked,r.id].slice(0,100):checked.filter(id=>id!==r.id))}/>}{page==='comparison'&&<input type="checkbox" aria-label={'Compare '+r.name} checked={compare.includes(r.id)} disabled={!compare.includes(r.id)&&compare.length>=4} onChange={e=>setCompare(e.target.checked?[...compare,r.id]:compare.filter(id=>id!==r.id))}/>}<button className="text-button" onClick={()=>setId(r.id)}>{r.name}</button>{models&&<small>{apps.find(a=>a.id===r.app_id)?.name||str(r.data.dataset_name)}</small>}</td>{models?<><td><Badge value={r.data.pipeline}/></td><td><Badge value={r.status}/></td><td>{pct(m.binary_f1??m.f1_macro)}</td><td>{pct(m.false_positive_rate)}</td></>:<><td><Badge value={r.status}/></td><td>{apps.find(a=>a.id===r.app_id)?.name||'Workspace'}</td><td>{time(r.created)}</td></>}
       <td><button className="btn" aria-label={'Inspect '+r.name} onClick={()=>setId(r.id)}>Inspect</button></td></tr>
     })}</Table>:<Empty text={q.isPending?'Loading records…':'No matching records.'}/>}</section>
     {create&&<Modal title={label[page]} close={()=>setCreate(false)}><Create page={page} apps={apps} done={()=>setCreate(false)}/></Modal>}

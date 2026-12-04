@@ -3,7 +3,7 @@ import {Link} from 'react-router-dom'
 import {Activity,Boxes,Folder,ShieldAlert} from 'lucide-react'
 import {Area,AreaChart,ResponsiveContainer,Tooltip,XAxis,YAxis} from 'recharts'
 import {api,download,useData,useEventStream} from './api'
-import {Action,Alert,AppSelect,Badge,Empty,Head,Modal,Select,Table,Values,num,pct,time,type App,type Event,type Me} from './ui'
+import {Action,Alert,AppSelect,Badge,Empty,Head,Modal,Select,Table,Values,num,pct,time,writable,type App,type Event,type Me} from './ui'
 import {Studio,Features} from './Studio'
 import Settings from './Settings'
 import Records,{titles} from './Records'
@@ -28,7 +28,7 @@ function Applications({apps,me}:{apps:App[],me:Me}){
   const edit=!me.demo&&['owner','developer'].includes(me.role)
   return <><Head title="Applications" description="Monitor integrations and manage application credentials.">{edit&&<button className="btn primary" onClick={()=>setSelected(true)}>Register application</button>}</Head><section className="panel">
   <div className="toolbar"><input aria-label="Search applications" placeholder="Search applications" value={q} onChange={e=>setQ(e.target.value)}/></div>
-  {apps.length?<Table heads={['Application','Environment','Integration','Events','Last received','Actions']}>{apps.filter(a=>a.name.toLowerCase().includes(q.toLowerCase())).map(a=><tr key={a.id}><td><b>{a.name}</b><small>{a.framework}</small></td><td><Badge value={a.environment}/></td><td><Badge value={a.archived?'archived':a.credential_active?'active':me.demo?'synthetic':'disconnected'}/></td><td>{num(a.count)}</td><td>{time(a.last_seen)}</td><td><button className="btn" onClick={()=>setSelected(a)}>Details</button></td></tr>)}</Table>:<Empty text="Register an application to start monitoring."/>}</section>
+  {apps.length?<Table heads={['Application','Environment','Integration','Telemetry','Events','Last received','Actions']}>{apps.filter(a=>a.name.toLowerCase().includes(q.toLowerCase())).map(a=><tr key={a.id}><td><b>{a.name}</b><small>{a.framework}</small></td><td><Badge value={a.environment}/></td><td><Badge value={a.archived?'archived':a.credential_active?'active':me.demo?'synthetic':'disconnected'}/></td><td><Badge value={a.health}/></td><td>{num(a.count)}</td><td>{time(a.last_seen)}</td><td><button className="btn" onClick={()=>setSelected(a)}>Details</button></td></tr>)}</Table>:<Empty text="Register an application to start monitoring."/>}</section>
   {selected&&<Modal title={selected===true?'Register application':selected.name} close={()=>setSelected(undefined)}>
     {selected!==true&&<Values values={{framework:selected.framework,environment:selected.environment,events:selected.count}}/>}
     {edit&&<Action label={selected===true?'Register application':'Save changes'} submit={async f=>{const d=await api<{credential?:string}>(selected===true?'/applications':'/applications/'+selected.id,selected===true?'POST':'PUT',Object.fromEntries(f));setCredential(d.credential||'');setSelected(undefined)}}>
@@ -45,14 +45,16 @@ function Events({apps,me}:{apps:App[],me:Me}){
   const [page,setPage]=useState(1)
   const [live,setLive]=useState(true)
   const [detail,setDetail]=useState<Event>()
+  const [importing,setImporting]=useState(false)
+  const [result,setResult]=useState('')
   const connected=useEventStream(live)
-  const storageKey='sentinel-event-filters-'+me.workspace_id+'-'+me.name
+  const storageKey='sentinel-event-filters-'+me.workspace_id+'-'+me.user_id
   const [saved,setSaved]=useState(()=>localStorage.getItem(storageKey)||'')
   const params=new URLSearchParams(Object.fromEntries(Object.entries(filters).filter(([,v])=>v)))
   for(const key of ['start','end'] as const)if(filters[key])params.set(key,new Date(filters[key]).toISOString())
   const query=useData<{items:Event[],more:boolean}>('/events?'+params+'&page='+page,live&&!connected?5000:false)
   const change=(k:keyof typeof filters,v:string)=>{set({...filters,[k]:v});setPage(1)}
-  return <><Head title="Event explorer" description="Search sanitized telemetry and follow recent activity."><button className="btn" onClick={()=>setLive(!live)}>{live?'Pause live updates':'Resume live updates'}</button>{!me.demo&&['owner','analyst'].includes(me.role)&&<Action label="Export CSV" submit={()=>download('/exports/events.csv?'+params,'sentinel-events.csv')}/>}</Head><section className="panel">
+  return <><Head title="Event explorer" description="Search sanitized telemetry and follow recent activity.">{writable(me)&&<button className="btn" onClick={()=>{setResult('');setImporting(true)}}>Import events</button>}<button className="btn" onClick={()=>setLive(!live)}>{live?'Pause live updates':'Resume live updates'}</button>{!me.demo&&['owner','analyst'].includes(me.role)&&<Action label="Export CSV" submit={()=>download('/exports/events.csv?'+params,'sentinel-events.csv')}/>}</Head><section className="panel">
     <div className="toolbar"><AppSelect optional apps={apps} value={filters.app_id} onChange={v=>change('app_id',v)}/><input aria-label="Route search" placeholder="Filter by route" value={filters.q} onChange={e=>change('q',e.target.value)}/><input aria-label="HTTP status" placeholder="HTTP status" type="number" value={filters.status} onChange={e=>change('status',e.target.value)}/><select aria-label="Severity" value={filters.severity} onChange={e=>change('severity',e.target.value)}><option value="">All severities</option>{['info','medium','high'].map(v=><option key={v}>{v}</option>)}</select><select aria-label="Date range" value={filters.days} onChange={e=>change('days',e.target.value)}>{[1,7,30,90].map(v=><option key={v} value={v}>Last {v} days</option>)}</select></div>
     <div className="toolbar"><input aria-label="Source identifier" placeholder="Pseudonymous source ID" value={filters.source} onChange={e=>change('source',e.target.value)}/><input aria-label="Minimum duration" placeholder="Minimum duration (ms)" type="number" min={0} value={filters.min_duration} onChange={e=>change('min_duration',e.target.value)}/></div>
     <details className="more-filters"><summary>Time range and saved view</summary><div className="toolbar">
@@ -64,6 +66,16 @@ function Events({apps,me}:{apps:App[],me:Me}){
     </div></details><small role="status">{live?(connected?'Live stream connected':'Polling every 5 seconds'):'Live updates paused'}</small>
     <Alert text={query.error?.message}/>{query.data?.items.length?<Table heads={['Time','Route','Response','Duration','Severity']}>{query.data.items.map(e=><tr key={e.id}><td>{time(e.timestamp)}</td><td><button className="text-button mono" onClick={()=>setDetail(e)}>{e.method} {e.route}</button></td><td>{e.status}</td><td>{num(e.duration_ms)} ms</td><td><Badge value={e.severity}/></td></tr>)}</Table>:<Empty/>}
     <div className="toolbar"><button className="btn" disabled={page<=1} onClick={()=>setPage(page-1)}>Previous</button><span>Page {page}</span><button className="btn" disabled={!query.data?.more} onClick={()=>setPage(page+1)}>Next</button></div></section>
+    {importing&&<Modal title="Import structured events" close={()=>setImporting(false)}>
+      <p>Import up to 200 sanitized events in CSV or JSON using the ingestion fields.</p>
+      <Action label="Import file" submit={async f=>{
+        const file=f.get('file')
+        if(!(file instanceof File)||!file.size||file.size>240000)throw new Error('Select a CSV or JSON file smaller than 240 kB.')
+        const counts=await api<{accepted:number,duplicates:number}>('/applications/'+f.get('app_id')+'/events/import','POST',{name:'Structured event import',format:file.name.toLowerCase().endsWith('.csv')?'csv':'json',content:await file.text()})
+        setResult(counts.accepted+' accepted · '+counts.duplicates+' duplicates')
+      }}><AppSelect apps={apps}/><label>Event file<input name="file" type="file" accept=".csv,.json" required/></label></Action>
+      {result&&<p className="notice" role="status">{result}</p>}
+    </Modal>}
     {detail&&<Modal title={detail.method+' '+detail.route} close={()=>setDetail(undefined)}><Values values={{...detail,timestamp:time(detail.timestamp)}}/></Modal>}</>
 }
 function SelectType({value,change}:{value:string,change:(v:string)=>void}){
