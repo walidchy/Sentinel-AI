@@ -8,3 +8,11 @@
 - Added live telemetry, structured imports, scoped downloads, exact-time filtering, saved views, alert assignment, bulk acknowledgment, notification policy, scheduled cleanup, incident PDFs, and model distribution warnings.
 - Expanded ML Studio with measured curves, comparison bars, thresholds, false negatives, and feature distributions. Updated the desktop and mobile evidence and verified the Windows launcher and a PostgreSQL ingestion sample.
 - Verification, actual evaluations, and itemized limitations are maintained in [the final report](docs/FINAL_REPORT.md).
+
+## Reliability and console refinement
+
+- Grouped UNSW development flows before fitting four model families under a validation false-positive budget. The frozen model cut full benchmark false positives by 6,360 while missing 1,382 additional intrusion flows.
+- Measured prior and selected application artifacts on identical synthetic windows, including legitimate traffic spikes and single-window inference latency.
+- Completed an independent compatible NetFlow research study on sampled UQ capture data. Its 97.01% false-positive rate shows why the transfer model is unsuitable for alerting.
+- Added named workspace views, a related-event timeline, permission-scoped global search, quick actions, compound rules, owner model approvals, dataset lineage protection and per-feature drift rates.
+- Verified browser workflows for model comparison, light and dark themes, French console, live ingest, saved views, dataset creation, training, approval and activation.

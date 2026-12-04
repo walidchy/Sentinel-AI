@@ -49,7 +49,25 @@ The application study uses separate fixed-date generator cohorts. Fitting uses s
 
 The study compares contextual statistics, configurable rules, normal-only Isolation Forest, labeled Extra Trees and a weighted hybrid. Thresholds and hybrid weights are selected using only validation windows. The objective is maximum recall at a validation false-positive budget of 5%, with F1 and then false positives as tie-breakers. The chosen detector per application is persisted in the isolated demo registry. A validation budget is a selection criterion and evaluation FPR can exceed it. Real application data enters training only through scoped snapshots or reviewed labels. Model deployment requires owner action.
 
-The corrected UNSW protocol discards the row ID, the fine-grained attack label and the two TCP sequence-number predictors. It collapses duplicate development predictor vectors, stratifies a 50,000-row pool with seed 42, and splits this pool into 40,000 fitting and 10,000 validation rows. Median imputation, scaling and unknown-safe one-hot encoding are fitted only on the fitting data. All three supervised classifiers use balanced weights. The protocol selects the lowest balanced validation error at the predefined 0.5 decision threshold, then scores its frozen winner on the full published test. It also reports a restricted slice with predictor vectors absent from the corrected development pool and the replayed legacy 50,000-row pool. Because the legacy protocol evaluated candidates on the larger CSV and used part of the smaller CSV during development, this is a retrospective correction. A new entirely untouched corpus is still needed for external verification.
+The published UNSW experiment excludes row IDs, attack labels and TCP sequence numbers. The current protocol discards development predictor groups with conflicting labels, deduplicates predictors, and samples 50,000 development rows with seed 42. It groups flows by protocol, service, state and log-sized packet and byte buckets before the train and validation split. Preprocessors fit on training data only. Four classifiers each compare two feature sets and two class-weight settings. Each validation threshold maximizes recall under a 10% validation false-positive ceiling. The winning recipe and threshold are frozen before evaluation.
+
+The previous corrected protocol used a 0.5 threshold and a stratified split of deduplicated development rows. Both reports use the same entire published test. A restricted slice excludes predictor vectors in development and the reconstructed legacy training pool. The original reversed experiment used some of the published test as development data. Interpret the published test as a retrospective comparison and the restricted slice as a sensitivity check.
+
+The independently captured UQ transfer study fits a separate Random Forest on a compatible six-feature NetFlow V3 schema. NF-UNSW-NB15-v3 provides development data and NF-BoT-IoT-v3 provides the independent evaluation. The UNSW sample uses 5% of rows in 16 seeded row groups. Its development roles are separated by ten-minute blocks and identical predictor vectors from fitting are excluded from validation. After choosing the threshold solely on that development validation, the external evaluation uses 10% of rows in 24 seeded row groups from BoT-IoT. Time, addresses, ports and attack labels are excluded from predictors. The independent dataset's heavy intrusion prevalence makes precision and F1 alone misleading. [UQ research terms](https://www.cyber.uq.edu.au/project/machine-learning-based-nids-datasets) · [NF-UNSW-NB15-v3](https://doi.org/10.48610/6E0EDA1) · [NF-BoT-IoT-v3](https://doi.org/10.48610/73C4EBC) · [Temporal NetFlow paper](https://doi.org/10.1109/ACCESS.2026.3688204)
+
+The study reads only needed compressed columns using HTTP byte ranges and validates reproducible sample digests. The mirror commit is `59b97b2fa47e2ce45488812289c83adefe877355`. Both caches stay in `.runtime/netflow`. PyArrow is needed only for this research study and can be installed in an isolated directory. [Pinned transport source](https://huggingface.co/datasets/keys-i/netFlow/tree/59b97b2fa47e2ce45488812289c83adefe877355)
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install --target .runtime/netflow-deps pyarrow==23.0.1
+$env:PYTHONPATH = (Resolve-Path .runtime/netflow-deps).Path
+.\.venv\Scripts\python.exe scripts/netflow_study.py
+```
+
+The matched synthetic application evaluation uses the stored historical Isolation Forest and currently selected artifacts. One call per already aggregated window measures detector and explanation latency. Run the following command to refresh the comparison on the same seed-431 cohort.
+
+```powershell
+.\.venv\Scripts\python.exe scripts/initialize.py --compare-application-models
+```
 
 Isolation Forest scores, deterministic rule matches, and statistical deviations represent different detection signals. Feature deviations provide context for an individual application window. Supervised global feature importance describes an aggregate property of the fitted estimator. Anomaly or classifier scores are not calibrated probabilities.
 

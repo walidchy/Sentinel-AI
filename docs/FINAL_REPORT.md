@@ -1,6 +1,6 @@
 # Sentinel AI final report
 
-Verified application revision `7dce55899cb11deca5b34d68e4c9cc1ff5c19f4e`. This continuation records measured improvements and open requirements. The 53-item specification remains in progress.
+Verified application revision `8b5729a988f94596132d8db6f7af830dc4916507`. This report records the measured release, its verification and the remaining product requirements.
 
 ## Scope and architecture
 
@@ -16,7 +16,7 @@ Each numbered item maps to the source specification. Partial means the core capa
 | --- | --- | --- | --- |
 | 1 | Mission | Partial | Operational detection vertical slice with supervised and unsupervised experiments. |
 | 2 | Hardware | Partial | CPU-only, bounded ingestion and data limits. Single in-process training worker. |
-| 3 | Technology | Partial | React, Vite, Tailwind, React Router, TanStack Query, Radix, Recharts, React Hook Form, Zod, FastAPI, SQLAlchemy, Alembic and PostgreSQL. TanStack Table integration remains open. |
+| 3 | Technology | Partial | React, Vite, Tailwind, React Router, TanStack Query and Table, Radix, Recharts, React Hook Form, Zod, FastAPI, SQLAlchemy, Alembic and PostgreSQL. Verify remaining tooling requirements against the original brief. |
 | 4 | Architecture | Partial | Modular monolith with separate identity, monitoring, evaluation, normalization and operations code. Some operations share the API module. |
 | 5 | Public website | Partial | Homepage, interactive labeled simulation, integration links, FAQ and account entry. |
 | 6 | Visual identity | Completed and verified | Original mark, theme tokens and light and dark modes. |
@@ -24,33 +24,33 @@ Each numbered item maps to the source specification. Partial means the core capa
 | 8 | Applications | Partial | Create, edit and archive, keys, counts and last event. Application URL and per-app notification preferences remain open. |
 | 9 | Integration | Completed and verified | Scoped credentials, rotation, revoke, bounded payload and retry-limited asynchronous examples for Laravel, Express and FastAPI. |
 | 10 | Normalization | Partial | Strict fields, normalized routes, pseudonyms and validated CSV/JSON imports for events and datasets. Free-form log ingestion and quarantine remain open. |
-| 11 | Event explorer | Partial | Scoped live stream, polling fallback, exact date filters, one saved browser view per account and workspace, and filtered exports. |
+| 11 | Event explorer | Completed and verified | Live stream with polling fallback, exact local-time input, advanced filters, named server-side views, configurable columns, pagination, evidence drawer, event timeline and authorized CSV export. |
 | 12 | Features | Completed and verified | Consistent UTC windowing, missing treatment, supervised labels and chronological holdout. |
-| 13 | Detection models | Completed and verified | Isolation Forest, statistical baseline, three supervised algorithms and bounded DBSCAN exploration. |
-| 14 | Rules | Partial | Editable thresholds, application scope, severity and cooldown. Compound predicates and per-rule notification policy remain open. |
+| 13 | Detection models | Completed and verified | Application statistical and supervised detectors, Isolation Forest, and bounded DBSCAN exploration. The separate flow study also compares Extra Trees and HistGradientBoosting. |
+| 14 | Rules | Partial | Compound any/all rules, two comparison operators, per-rule notification controls and observed predicate evidence. Broader rule families and dry-run tools remain open. |
 | 15 | Hybrid scoring | Partial | Validation-selected blend of contextual statistics, rules, Isolation Forest and Extra Trees in the demo. Calibrated production risk and broader analyst feedback correlation remain open. |
-| 16 | Dataset management | Partial | Schema validation, mapping, version lineage, histograms, class counts, correlations and immutable snapshots. Broader dataset provenance workflows remain open. |
-| 17 | ML Studio | Partial | Dataset and algorithm controls, worker stages, cooperative cancellation, experiment history, operating curves and thresholds. Estimator-level interruption and in-UI benchmark runs remain open. |
-| 18 | Evaluation | Partial | Independent synthetic cohorts, validation-only model selection, operating curves and corrected published UNSW split. Separate external validation remains open. |
-| 19 | Model comparison | Partial | Pipeline filtering, metric bars for up to four experiments, split labels, and experiment details. |
+| 16 | Dataset management | Partial | Version lineage with protected ancestor deletion, previews, histograms, class counts, correlations, CSV/JSON imports and immutable snapshots. Broader import formats and provenance remain open. |
+| 17 | ML Studio | Partial | Dataset and algorithm controls, actual worker stages, cooperative cancellation, experiment history, curves and thresholds. Estimator-level progress and in-UI network research remain open. |
+| 18 | Evaluation | Partial | Grouped network development validation with frozen thresholds, same-window synthetic application comparisons and experimental transfer research. Production labels and broader independent verification remain open. |
+| 19 | Model comparison | Completed and verified | Interactive metric and configuration comparison covers algorithm, dataset lineage, predictors, training parameters, evaluation and deployed state. |
 | 20 | Explainability | Partial | Rule thresholds, model versions, observed and expected features, tree paths and global importance. SHAP remains deferred. |
-| 21 | Model registry | Partial | Evaluated, active and archived versions with explicit activation and rollback. Draft approval workflow remains open. |
-| 22 | Model monitoring | Partial | Prediction counts, latency and heuristic feature/flag-rate shift warnings from up to 100 distinct windows. Label-based quality drift remains open. |
+| 21 | Model registry | Partial | Owner approval, activation, archived-version rollback, integrity verification and audit history. Approver separation and release notes remain open. |
+| 22 | Model monitoring | Partial | Per-feature shift rates, distinct-window model flag rates, prediction counts and latency. Label-based quality drift remains open. |
 | 23 | Dashboard | Partial | Database-backed application counts, volume, detection counts, errors and incident counts. Additional drilldowns and plots remain open. |
-| 24 | Alerts | Partial | Evidence, status, feedback, analyst assignment, bulk acknowledgment and audit trails. |
-| 25 | Incidents | Partial | Alert grouping, evidence, notes and timelines, stage transitions and incident PDF export. Recorded evidence holds remain open. |
+| 24 | Alerts | Partial | Evidence, status, feedback, analyst assignment, compound predicate results, bulk acknowledgment and audit trails. Broader correlation remains open. |
+| 25 | Incidents | Partial | Alert grouping, direct links to alert evidence, notes, assignee, timeline, lifecycle and incident-specific PDF. Evidence holds remain open. |
 | 26 | Source activity | Partial | Pseudonymous counts and first and last observed time. Source incident and alert pivots remain open. |
 | 27 | Recommendations | Partial | Defensive rule and model review guidance. Rich contextual checklists remain open. |
 | 28 | Response | Partial | Manual lifecycle, notes and assignee. Developer notifications and incident export remain open. |
 | 29 | Health | Partial | Last event, credential state, one-hour telemetry freshness and timing/error statistics. Active health probes remain open. |
-| 30 | Notifications | Partial | Workspace severity floor and UTC quiet hours for alert notifications. Delivery is in-app. Email remains open. |
-| 31 | Reports | Partial | Period and application filtering, stored findings, PDF and CSV. Chart-rich and incident-specific report types remain open. |
-| 32 | Administration | Partial | Workspace membership, retention, sessions, jobs, notifications and audit. Platform-wide admin remains open. |
-| 33 | CRUD experience | Partial | Forms, filtering, responsive tables, details and timeline. Saved views and column configuration remain open. |
-| 34 | Command palette | Partial | Keyboard page search and navigation. Cross-entity search and quick create remain open. |
-| 35 | Motion | Partial | Public simulation and responsive navigation transitions with reduced motion. Additional requested interactions remain open. |
-| 36 | Errors | Partial | Dedicated workspace states for 401, 403, 500, 503, network failure and offline, plus a standalone 404. Page-level recovery coverage remains partial. |
-| 37 | Responsive and accessible | Partial | Form labels, dialogs, focus, mobile navigation and theme. French public and navigation translations only. |
+| 30 | Notifications | Partial | Workspace severity floor, UTC quiet hours and rule-specific in-app notification controls. Email delivery remains open. |
+| 31 | Reports | Partial | Report filters, analyst findings, PDF and CSV, plus incident-specific PDFs. Rich report templates remain open. |
+| 32 | Administration | Partial | Workspace membership assignment and removal, retention, sessions, jobs, notifications and audit. Platform-wide administration remains open. |
+| 33 | CRUD experience | Partial | Forms, named saved views, selectable event columns, responsive tables, details and timeline. Cross-module saved views and richer editing controls remain open. |
+| 34 | Command palette | Completed and verified | Keyboard navigation, permission-scoped global search, quick incident and application creation, and appearance switching. |
+| 35 | Motion | Partial | Animated logo, startup status, event arrivals, charts, worker stages and skeleton loaders with reduced-motion support. Remaining animation and feedback coverage is open. |
+| 36 | Errors | Partial | Branded 401/403/404/500/503, network and offline states, including a console error boundary. Dedicated treatment for every requested status remains open. |
+| 37 | Responsive and accessible | Partial | Responsive browser checks, keyboard-accessible controls and English/French shell, sign-in and core workflows. Dynamic server text, report and export contents, and secondary vocabulary retain some English. |
 | 38 | Database | Completed and verified | Dedicated PostgreSQL databases, relational tenancy, constraints, migrations and private artifact metadata. |
 | 39 | REST API | Completed and verified | Versioned endpoints and OpenAPI for the implemented modules. |
 | 40 | Security engineering | Partial | Argon2, strict cookies, origin check, validation, quotas, scoped queries, pseudonyms and authenticated model artifacts. Independent production audit remains open. |
@@ -68,7 +68,7 @@ Each numbered item maps to the source specification. Partial means the core capa
 | 52 | Screenshots | Partial | Screenshots generated from actual demo interfaces where browser verification passes. |
 | 53 | Final report | Completed and verified | Current feature inventory, measurements, and known limitations. |
 
-Of the 53 requirements, 41 partial (77.4%), 12 completed and verified (22.6%). This is the count in each status divided by 53.
+Of the 53 requirements, 38 are partial and 15 are completed and verified. The count fell from 13 to 12 at `a06a3b5` because requirement 18 was reclassified after the reversed UNSW partitions were identified. The results previously counted as complete depended on that benchmark. The item stays partial while real application labels and independent validation of the 40-feature UNSW model remain open. The event explorer, comparison dashboard and command palette now meet their core requirements.
 
 ## Data provenance and deployment
 
@@ -126,7 +126,23 @@ Extra Trees won validation for LifeOS and AutoSphere. The hybrid won validation 
 | AutoSphere Sandbox · Extra Trees | 0.133 | 0.0104 | 297.1 | 333,153 |
 | Portfolio Sandbox · Validated Hybrid | 0.132 | 0.0219 | 298.9 | 612,512 |
 
-### Corrected UNSW-NB15 evaluation
+### Same-window comparison of application artifacts
+
+The historical Isolation Forest and current approved artifact were loaded from the signed registry and scored on the same seed-431 evaluation windows. Application names refer to synthetic sandboxes. The measured latency uses one already aggregated window at a time, including the prediction explanation. Real event delivery and five-minute aggregation introduce separate delays.
+
+| Application | Artifact | Precision | Recall | F1 | FPR | FNR | Average precision | TN / FP / FN / TP | Benign spikes flagged | Latency p50 / p95 ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: |
+| LifeOS | Previous Isolation Forest | 56.00% | 15.91% | 24.78% | 3.18% | 84.09% | 42.37% | 335 / 11 / 74 / 14 | 0/38 | 3.17 / 3.98 |
+| LifeOS | Selected Extra Trees | 81.25% | 73.86% | 77.38% | 4.34% | 26.14% | 81.43% | 331 / 15 / 23 / 65 | 0/38 | 2.72 / 3.42 |
+| AutoSphere | Previous Isolation Forest | 42.65% | 36.25% | 39.19% | 11.02% | 63.75% | 50.75% | 315 / 39 / 51 / 29 | 12/53 | 3.21 / 4.09 |
+| AutoSphere | Selected Extra Trees | 80.00% | 75.00% | 77.42% | 4.24% | 25.00% | 85.65% | 339 / 15 / 20 / 60 | 1/53 | 2.73 / 3.47 |
+| Portfolio | Previous Isolation Forest | 40.35% | 27.06% | 32.39% | 9.77% | 72.94% | 39.80% | 314 / 34 / 62 / 23 | 1/43 | 3.18 / 4.00 |
+| Portfolio | Selected Validated Hybrid | 75.00% | 70.59% | 72.73% | 5.75% | 29.41% | 81.47% | 328 / 20 / 25 / 60 | 1/43 | 5.70 / 6.87 |
+
+
+LifeOS gained 51 true detections and generated four additional false alerts, moving FPR from 3.18% to 4.34%. AutoSphere gained 31 detections and reduced false alerts from 39 to 15. Portfolio gained 37 detections and reduced false alerts from 34 to 20. Portfolio's 5.75% evaluation FPR exceeds the 5% validation target. Its hybrid also raised median per-window inference latency from about 3.18 to 5.70 ms. The deployment choice still requires real labeled telemetry to quantify false-alert burden.
+
+### Previous corrected UNSW-NB15 evaluation
 
 The previous benchmark followed the mirror filenames and reversed the roles documented by UNSW. The 175,341 development records include 56,000 normal and 119,341 intrusion flows. The 82,332 evaluation records include 37,000 normal and 45,332 intrusion flows. Both inputs have 45 columns. Full rows have unique IDs, yet excluding the ID exposes 67,601 duplicate development rows and 26,387 duplicate evaluation rows. With only the 40 retained predictors, those counts rise to 74,301 and 28,386. There are 229 development predictor groups with conflicting labels and six in evaluation. A total of 8,542 evaluation records share predictor vectors with the full development file. The complete evaluation maintains those flows and duplicates. [UNSW dataset and terms](https://research.unsw.edu.au/projects/unsw-nb15-dataset) · [Pinned file hashes and preprocessing](ML.md)
 
@@ -143,27 +159,72 @@ The Random Forest reaches 98.43% average precision across thresholds on the full
 
 The 8,053-flow slice excludes predictors present in either the corrected development pool or the reconstructed legacy development pool. Its F1 was 91.95% and its false-positive rate was 37.72%, with 957 normal flows flagged and seven intrusions missed. The smaller file supplied some of the original development data. A new independent capture remains necessary for a genuinely untouched evaluation. The UNSW flow classifiers appear in the network benchmark registry and use pre-extracted compatible flow features.
 
+### Reliability revision of the public UNSW benchmark
+
+The updated benchmark drops 940 development rows from predictor groups with contradictory labels and then deduplicates the remaining predictors. A 50,000-row draw yields 39,966 fitting rows in 639 flow groups and 10,034 validation rows in 168 groups, with zero groups shared. Grouping uses protocol, service, state and fixed log-sized packet and byte bins. Each model fits its encoders and missing-value preprocessing on the fit data. Logistic Regression also applies log scaling and standardization. Candidate configurations cross balanced and unweighted classes with all predictors or a subset omitting capture-context attributes.
+
+For each candidate the frozen threshold maximizes development validation recall under a 10% FPR ceiling. F1 and FPR resolve ties. Only the selected version sees the published test. XGBoost was omitted after the installed Scikit-learn gradient booster completed its strongest trial in under two seconds and gave nearly the same grouped-validation recall as the winner.
+
+| Best configuration per algorithm | Validation threshold | Precision | Recall | F1 | FPR | FNR | Average precision | Fit s | Peak RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Random Forest · unweighted | 0.6587 | 88.08% | 77.78% | 82.61% | 9.94% | 22.22% | 93.58% | 7.00 | 351.8 |
+| Extra Trees · balanced | 0.7474 | 86.84% | 69.74% | 77.36% | 9.98% | 30.26% | 89.02% | 5.60 | 364.2 |
+| Logistic Regression · balanced | 0.8767 | 82.38% | 49.49% | 61.83% | 10.00% | 50.51% | 72.42% | 1.26 | 363.0 |
+| Hist Gradient Boosting · balanced | 0.7207 | 87.99% | 77.53% | 82.43% | 10.00% | 22.47% | 93.66% | 1.86 | 368.0 |
+
+| Published test (82,332 flows) | Threshold | Precision | Recall | F1 | FPR | FNR | Average precision | TN / FP / FN / TP |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Prior Random Forest | 0.5000 | 77.50% | 99.65% | 87.19% | 35.44% | 0.35% | 98.43% | 23886 / 13114 / 160 / 45172 |
+| Grouped-validation Random Forest | 0.6587 | 86.64% | 96.60% | 91.35% | 18.25% | 3.40% | 98.46% | 30246 / 6754 / 1542 / 43790 |
+
+The revised model generated 6,360 fewer false positives and missed 1,382 more intrusion flows. FPR exceeded the validation ceiling on the published test, reaching 18.25%. Benign flows with an unspecified service dominate the remaining errors. There were 3,530 false positives among 17,644 TCP FIN flows and 2,106 among 3,497 UDP INT flows with an unspecified service. Together those groups account for 83.45% of false positives. The grouped validation sample used deduplicated flows, while the full test includes repeated flows and a different traffic mix. These differences are plausible sources of the validation-to-test gap.
+
+The chosen artifact occupies 951,353 bytes and scored batches at 0.0061 ms/flow. The CLI reloaded this signed artifact and reproduced 50,544 flags across the 82,332 compatible flows using the frozen threshold. The 8,221-flow slice excluding both new development and historical fitting vectors had 93.72% F1 and 25.25% FPR. The full published test remains a historical comparison because earlier work inspected this same corpus.
+
+### Independent cross-capture NetFlow transfer study
+
+The UQ NetFlow V3 study trained a separate six-feature Random Forest using 23,754 deduplicated NF-UNSW-NB15-v3 fit flows and selected threshold 0.3487 on 5,498 grouped validation flows. It evaluated 195,598 sampled flows from the independent NF-BoT-IoT-v3 capture, including 468 benign flows. The compact schema makes the two NetFlow versions compatible for this study. The published UNSW experiment retains its distinct 40-feature schema. [UQ datasets and terms](https://www.cyber.uq.edu.au/project/machine-learning-based-nids-datasets) · [Sampling and reproduction](ML.md)
+
+| Capture and role | Precision | Recall | F1 | FPR | FNR | Average precision | TN / FP / FN / TP |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| NF-UNSW-NB15-v3 grouped validation | 92.96% | 100.00% | 96.35% | 0.76% | 0.00% | 99.72% | 4,958 / 38 / 0 / 502 |
+| NF-BoT-IoT-v3 independent evaluation | 99.77% | 99.90% | 99.83% | 97.01% | 0.10% | 99.96% | 14 / 454 / 201 / 194,929 |
+
+The high independent F1 reflects a sample dominated by intrusions. The model flagged 454 of 468 benign flows, making the transfer operating point unsuitable for alerting. The result documents a severe domain shift even when predictor schemas are compatible. Fitting took 0.86 s with sampled peak RSS of 202.3 MiB. The study remains separate from both registered UNSW models and real application monitoring.
+
 ### LogHub exploration
 
 The official Apache structured sample contains 2,000 rows. Its severity counts were 1,405 notice and 595 error. We inspected the schema and counted severity locally. Severity is a log property and provides no security ground truth. The sample stays outside the application-event training corpus. The raw CSV contains message text and remains in an ignored directory. [Official Apache sample](https://github.com/logpai/loghub/tree/master/Apache)
 
 ### Resource measurements
 
-Twenty sequential loopback HTTP requests per endpoint passed through Vite to FastAPI and the PostgreSQL demo. Overview latency was 78.6 ms median and 85.3 ms p95. The first event page took 46.1 ms median and 52.2 ms p95. The model registry took 63.1 ms median and 68.6 ms p95.
+The benchmark ran on the HP laptop’s Intel Core i5-1235U with 10 physical cores, 12 logical processors and 16 GB installed memory. All reported model fits limited estimator and numerical work to one core.
 
-The summed resident memory of the Python launcher and API, Node, esbuild and private PostgreSQL processes was 674.2 MiB. This sum can count shared pages multiple times and excludes Chrome. Fitting used one estimator worker, with sampled process CPU near one logical core. A short PostgreSQL profiling transaction processed 2,000 authorized synthetic events in ten batches with rule evaluation enabled. The measured service path handled about 6,449 events per second, with 29.5 ms median per batch. The transaction was rolled back. This isolates ingestion and excludes network overhead and commit time. A bounded 51-row query had a 0.156 ms PostgreSQL execution time using the `ix_event_time` index. Sustained ingestion and Chrome memory remain unmeasured.
+Twenty warmed in-process requests per endpoint against PostgreSQL measured 63.9 ms median for the dashboard, 34.8 ms for the first event page and 5.2 ms for a scoped search. The API process occupied 212.6 MiB RSS during this check. The new registry list returned 69,660 bytes for 44 models, down from 625,678 bytes for the full response. Detailed curves, examples and explanations load when an analyst opens a model.
 
-The largest production JavaScript chunks were about 512 kB and 444 kB uncompressed, or 145 kB and 141 kB gzip. The console routes are lazy-loaded, and Vite warned that the larger chunk exceeds its default size target.
+In the prior release, the summed resident memory of the Python launcher and API, Node, esbuild and private PostgreSQL processes was 674.2 MiB. This sum can count shared pages multiple times and excludes Chrome. Fitting used one estimator worker, with sampled process CPU near one logical core. A short PostgreSQL profiling transaction processed 2,000 authorized synthetic events in ten batches with rule evaluation enabled. The measured service path handled about 6,449 events per second, with 29.5 ms median per batch. The transaction was rolled back. This isolates ingestion and excludes network overhead and commit time. A bounded 51-row query had a 0.156 ms PostgreSQL execution time using the `ix_event_time` index. Sustained ingestion and Chrome memory remain unmeasured.
+
+The chart vendor and console are separate build chunks. The largest chunks were about 484 kB and 447 kB uncompressed, or 138 kB and 143 kB gzip. The console page code was about 100 kB uncompressed.
 
 ## Verification
 
-- Eight Pytest tests and eight subtests exercised credential issuance and rotation, duplicate event handling, route redaction, exact-date filtering and CSV, alert assignment and acknowledgment, training and model activation, incident evidence PDFs, scheduled retention, workspace isolation and rejection of unsigned model files.
-- Two Vitest tests and nine Playwright tests covered the browser workflows. Browser verification included 320–1,600 px widths, desktop and mobile navigation, dark and light themes, live event delivery, saved filters and measured model details. Screenshots use an isolated 51,000-event demonstration database and fitted independent-cohort models.
-- Ruff, TypeScript, ESLint, production build and Python dependency checks passed. Starlette reported its existing TestClient deprecation. Vite emitted dependency annotation and chunk size warnings.
+- Ten Pytest tests and eight subtests exercised credential issuance and rotation, duplicate event handling, route redaction, exact-date filtering and CSV, alert assignment and acknowledgment, training and model activation, incident evidence PDFs, scheduled retention, workspace isolation and rejection of unsigned model files.
+- Two Vitest tests and nine Playwright tests passed. Chrome covered 320–1,600 px widths, dark and light themes, the French console, global search and quick actions, live event delivery and timeline, saved views, dataset creation, training, explicit approval and model activation. Screenshots use an isolated 51,000-event demonstration database and fitted independent-cohort models.
+- Ruff, TypeScript, ESLint, production build and Python dependency checks passed. Starlette reported its existing TestClient deprecation. Vite emitted annotation warnings from dependencies.
 - The Windows launcher passed the startup smoke test against both migrated PostgreSQL databases with the active models. The profiling wrapper's console signal did not shut down its detached services. Those profiling processes were identified and stopped, and the standard smoke test then passed again.
 
 [Portfolio cover](../sentinel-ai.png) · [Screenshot collection](screenshots/) · [Dashboard](screenshots/security-dashboard.png) · [Application confusion matrix](screenshots/confusion-matrix.png)
 
+## Local startup
+
+Existing installations can open `Start-SentinelAI.bat`. It connects to the private database, verifies the signed active artifacts and starts loopback services. A new installation uses the PowerShell setup command documented in the README. The setup run seeds models and sample telemetry, while daily startup reuses installed artifacts. [Setup and daily use](../README.md) · [Repeat the model experiments](ML.md)
+
+## Security verification and cleanup
+
+The isolated workflow verified rejection of cross-workspace search and records, foreign saved views, unapproved model activation, invalid or rotated app credentials, cross-origin state changes, oversize requests, malformed event fields and tampered serialized artifacts. Searches use bound parameters with literal LIKE escaping. The browser renders telemetry as text, and responses retain restrictive security headers. The existing bounded import, ingestion, model jobs and cleanup protections remain in place. Integration examples keep delivery outside the monitored request path and bound queue sizes, timeouts and retries. This verification covers local behavior. Independent security testing remains open. [Integration examples](INTEGRATION.md)
+
+Removed the superseded model-comparison styles and temporary dataset transfer artifacts. Raw data, sampled data, signed artifacts, and test working directories remain ignored. The research-only Parquet reader is installed outside the application environment. The event explorer now uses the previously declared TanStack Table dependency.
+
 ## Remaining production work
 
-Validate performance on a fresh network corpus and on authorized application data with independent analyst labels. Operational work includes sustained throughput profiling, an independent security review, advanced role and permission coverage, incident evidence holds, and stronger approval and model-monitoring workflows. The numbered inventory documents the remaining product and interface gaps.
+Validate the registered 40-feature classifier on a compatible independent corpus and application models on authorized, independently labeled telemetry. Operational work includes sustained throughput profiling, an independent security review, advanced role and permission coverage, incident evidence holds, and stronger approval and model-monitoring workflows. The numbered inventory documents the remaining product and interface gaps.
