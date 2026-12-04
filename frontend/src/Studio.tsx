@@ -2,8 +2,9 @@ import {useText} from './i18n'
 import {useState} from 'react'
 import {BarChart,Bar,LineChart,Line,ResponsiveContainer,XAxis,YAxis,Tooltip,CartesianGrid} from 'recharts'
 import {Link} from 'react-router-dom'
+import {Activity, FlaskConical, ListTodo, SlidersHorizontal} from 'lucide-react'
 import {api,useData} from './api'
-import {Action,Badge,Empty,Head,Json,Skeleton,Table,Values,num,obj,pct,pretty,str,writable,type Entry,type Me} from './ui'
+import {Action,Badge,Empty,Head,Json,Skeleton,Table,Values,chartTooltip,num,obj,pct,pretty,str,writable,type Entry,type Me} from './ui'
 
 export function Studio({me}:{me:Me}){
   const t=useText()
@@ -14,8 +15,8 @@ export function Studio({me}:{me:Me}){
   const running=jobs.data?.find(j=>j.status==='running'||j.status==='queued'||j.status==='cancel requested')
   const [algorithm,set]=useState('isolation_forest')
   const algorithms=['isolation_forest','statistical','logistic_regression','decision_tree','random_forest','extra_trees','validated_hybrid','dbscan']
-  return <><Head title={t("ML Studio")} description={t("Train and evaluate models on versioned application event windows.")}><Link className="btn" to="/console/comparison">{t("Compare results")}</Link></Head><div className="grid-two"><section className="panel">
-    <h2>{t("Experiment setup")}</h2>{writable(me)?<Action label={t("Start training")} submit={async f=>{
+  return <><Head title="ML Studio" icon={FlaskConical} description="Train and evaluate models on versioned application event windows."><Link className="btn" to="/console/comparison">{t("Compare results")}</Link></Head><div className="grid-two studio-grid"><section className="panel experiment-panel">
+    <h2 className="icon-heading"><FlaskConical size={18} aria-hidden="true"/>{t("Experiment setup")}</h2>{writable(me)?<Action label={t("Start training")} submit={async f=>{
       const params:Record<string,number>={}
       for(const k of ['n_estimators','contamination','max_depth','C','eps','false_positive_budget'])if(f.get(k))params[k]=Number(f.get(k))
       return api('/training','POST',{dataset:f.get('dataset'),algorithm,features:f.getAll('features').length?f.getAll('features'):null,params,test_fraction:Number(f.get('test_fraction')),seed:Number(f.get('seed'))})
@@ -30,8 +31,8 @@ export function Studio({me}:{me:Me}){
     {algorithm==='dbscan' &&<label>{t("Neighborhood radius")}<input name="eps" type="number" min={.01} max={5} step="any" defaultValue={.8}/></label>}
     <label>{t("Test fraction")}<input name="test_fraction" type="number" min={.1} max={.45} step={.01} defaultValue={.25}/></label><label>{t("Random seed")}<input name="seed" type="number" min={0} max={2147483647} defaultValue={42}/></label>
     <label>{t("Feature subset")}<select name="features" multiple>{fields.data?.features.map(x=><option key={x} value={x}>{t(pretty(x))}</option>)}</select></label>
-    </Action>:<><p>{t("View the saved experiments and actual metrics for the demonstration workspace.")}</p><Link className="btn primary" to="/console/models">{t("Inspect trained models")}</Link></>}</section>
-    <section className="panel"><h2>{t("Training jobs")}</h2>{running&&<ol className="training-stages" aria-label={t("Training stages")}>{['Queued','Fitting and evaluating','Saving signed model'].map((label,i)=>{
+    </Action>:<><p>{t("View the saved experiments and actual metrics for the demonstration workspace.")}</p><div className="toolbar"><Link className="btn primary" to="/console/models">{t("Inspect trained models")}</Link><Link className="btn" to="/console/datasets">{t("Datasets")}</Link></div></>}</section>
+    <section className="panel"><h2 className="icon-heading"><ListTodo size={18} aria-hidden="true"/>{t("Training jobs")}</h2>{running&&<ol className="training-stages" aria-label={t("Training stages")}>{['Queued','Fitting and evaluating','Saving signed model'].map((label,i)=>{
       const current=running.status==='queued'?0:running.data.stage==='Saving signed model'?2:1
       return <li key={label} aria-current={current===i?'step':undefined} className={i<current?'stage-done':current===i?'stage-current':''}>{t(label)}</li>
     })}</ol>}{jobs.data?.length?jobs.data.map(j=><p className="signal" key={j.id}><span>{j.name}<small>{t(str(j.data.stage))}</small></span><Badge value={j.status}/></p>):<Empty text={t("No active training jobs.")}/>}<Link to="/console/jobs">{t("View job history")}</Link></section></div><ModelHealth/></>
@@ -39,7 +40,7 @@ export function Studio({me}:{me:Me}){
 function ModelHealth(){
   const t=useText()
   const q=useData<{application:string,model_id:string,model:string,monitoring:Record<string,unknown>,predictions:number,last_inference_ms?:number}[]>('/model-health',15000)
-  return <section className="panel studio-health"><h2>{t('Active model health')}</h2>
+  return <section className="panel studio-health"><h2 className="icon-heading"><Activity size={18} aria-hidden="true"/>{t('Active model health')}</h2>
     <p>{t('Drift checks compare recent windows with the model’s training reference. Warnings begin after 30 distinct windows.')}</p>
     {q.isPending?<Skeleton/>:q.data?.length?<Table heads={['Application','Active model','Observed windows','Recent flag rate','Last inference (ms)','State']}>
       {q.data.map(row=>{
@@ -48,7 +49,7 @@ function ModelHealth(){
         return <tr key={row.model_id}><td>{row.application}</td>
           <td><Link to={'/console/models?inspect='+row.model_id}>{row.model}</Link></td>
           <td>{num(m.sample_windows??0)}</td><td>{pct(m.flag_rate)}</td><td>{num(row.last_inference_ms)}</td>
-          <td>{warnings.length?<span className="badge tone-high">{warnings.map(w=>t(str(w))).join(' · ')}</span>:<Badge value={Number(m.sample_windows)>=30?'Stable':'Collecting observations'}/>}</td>
+          <td>{warnings.length?<span className="badge tone-medium">{warnings.map(w=>t(str(w))).join(' · ')}</span>:<Badge value={Number(m.sample_windows)>=30?'Stable':'Collecting observations'}/>}</td>
         </tr>
       })}</Table>:<Empty text="No models are enabled for this workspace."/>}
   </section>
@@ -61,9 +62,18 @@ export function Features(){
   const list=ds.data?.filter(x=>x.data.pipeline==='application')||[]
   const [feature,setFeature]=useState('request_count')
   const current=list.find(x=>x.id===selected)||list[0]
-  return <><Head title={t("Feature explorer")} description={t("Distributions computed from application windows.")}/><section className="panel">
-    {current?<><label>{t("Dataset")+" "}<select value={current.id} onChange={e=>set(e.target.value)}>{list.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
-    {Array.isArray(obj(current.data.histograms)[feature])&&<><label>{t("Distribution")}<select value={feature} onChange={e=>setFeature(e.target.value)}>{Object.keys(obj(current.data.histograms)).map(k=><option key={k} value={k}>{t(pretty(k))}</option>)}</select></label><ResponsiveContainer width="100%" height={190}><BarChart data={obj(current.data.histograms)[feature] as object[]}><XAxis dataKey="low" tickFormatter={num}/><YAxis/><Tooltip/><Bar name={t('Windows')} dataKey="count" fill="#138c87"/></BarChart></ResponsiveContainer></>}
+  const histograms=obj(current?.data.histograms)
+  const histogram=histograms[feature]
+  return <><Head title="Feature explorer" icon={SlidersHorizontal} description="Distributions computed from application windows."/><section className="panel">
+    {current?<><div className="toolbar feature-controls"><label>{t("Dataset")}<select value={current.id} onChange={e=>set(e.target.value)}>{list.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+    {Array.isArray(histogram)&&<label>{t("Distribution")}<select value={feature} onChange={e=>setFeature(e.target.value)}>{Object.keys(histograms).map(k=><option key={k} value={k}>{t(pretty(k))}</option>)}</select></label>}</div>
+    {Array.isArray(histogram)&&<figure className="metric-curve"><figcaption>{t(pretty(feature))}</figcaption><ResponsiveContainer width="100%" height={190} minWidth={0}>
+      <BarChart data={histogram} accessibilityLayer><CartesianGrid vertical={false} stroke="var(--cc-border)" strokeDasharray="3 4"/>
+        <XAxis dataKey="low" tickFormatter={num} minTickGap={20} stroke="var(--cc-muted)"/><YAxis width={44} stroke="var(--cc-muted)"/>
+        <Tooltip contentStyle={chartTooltip} itemStyle={{color:'var(--cc-fg)'}} cursor={{fill:'var(--cc-card)'}}/>
+        <Bar name={t('Windows')} dataKey="count" fill="var(--cc-accent)" radius={[4,4,0,0]} isAnimationActive={false}/>
+      </BarChart>
+    </ResponsiveContainer></figure>}
     <h3>{t("Class distribution")}</h3><ul className="class-distribution">{Object.entries(obj(current.data.classes)).map(([label,count])=><li key={label}>
       <span>{t(pretty(label))}</span><strong>{num(count)}</strong>
       <meter min={0} max={Math.max(1,Number(current.data.windows))} value={Number(count)} aria-label={t(pretty(label))}/>
@@ -74,7 +84,7 @@ export function Features(){
 }
 function Curve({title,data,x,y}:{title:string,data:unknown,x:string,y:string}){
   if(!Array.isArray(data)||!data.length)return null
-  return <figure className="metric-curve"><figcaption>{title}</figcaption><ResponsiveContainer width="100%" height={170}><LineChart data={data} margin={{left:0,right:22,top:8}}><CartesianGrid strokeDasharray="3 4" opacity={.25}/><XAxis type="number" dataKey={x} domain={[0,1]} tickFormatter={pct} stroke="var(--cc-muted)"/><YAxis width={65} domain={[0,1]} tickFormatter={pct} stroke="var(--cc-muted)"/><Tooltip formatter={pct}/><Line name={pretty(y)} dataKey={y} stroke="#19a39b" strokeWidth={2.5} dot={false} isAnimationActive={false}/></LineChart></ResponsiveContainer></figure>
+  return <figure className="metric-curve"><figcaption>{title}</figcaption><ResponsiveContainer width="100%" height={185} minWidth={0}><LineChart data={data} margin={{left:0,right:18,top:8}} accessibilityLayer><CartesianGrid stroke="var(--cc-border)" strokeDasharray="3 4"/><XAxis type="number" dataKey={x} domain={[0,1]} tickFormatter={pct} stroke="var(--cc-muted)" minTickGap={26}/><YAxis width={57} domain={[0,1]} tickFormatter={pct} stroke="var(--cc-muted)"/><Tooltip formatter={pct} contentStyle={chartTooltip} itemStyle={{color:'var(--cc-fg)'}}/><Line name={pretty(y)} dataKey={y} stroke="var(--cc-accent)" strokeWidth={2.5} dot={false} isAnimationActive={false}/></LineChart></ResponsiveContainer></figure>
 }
 export function ModelDetails({entry,me,appName}:{entry:Entry,me:Me,appName?:string}){
   const t=useText()
@@ -84,10 +94,10 @@ export function ModelDetails({entry,me,appName}:{entry:Entry,me:Me,appName?:stri
   const matrix=Array.isArray(m.confusion_matrix)?m.confusion_matrix:Array.isArray(m.binary_confusion_matrix)?m.binary_confusion_matrix:[]
   const labels=Array.isArray(m.classes)&&m.classes.length===matrix.length?m.classes.map(str):['Normal','Unusual']
   const importance=Object.entries(obj(m.global_feature_importance)).sort(([,a],[,b])=>Number(b)-Number(a)).slice(0,12)
-  return <><p><Badge value={d.pipeline}/> <Badge value={entry.status}/> {appName&&<strong>{appName} · </strong>}{str(d.dataset_name)}</p>
+  return <><div className="detail-summary"><Badge value={d.pipeline}/> <Badge value={entry.status}/>{appName&&<strong>{appName} · </strong>}{str(d.dataset_name)}</div>
     <Values values={{accuracy:pct(m.accuracy??m.binary_accuracy),precision:pct(m.precision_macro??m.binary_precision),recall:pct(m.recall_macro??m.binary_recall),F1:pct(m.f1_macro??m.binary_f1),'False-positive rate':pct(m.false_positive_rate),'False-negative rate':pct(m.false_negative_rate),'Training seconds':m.training_seconds,'Inference ms per record':m.inference_ms_per_flow??m.inference_ms_per_window,'Artifact bytes':d.artifact_bytes,'RSS after (MiB)':typeof m.rss_after_bytes==='number'?m.rss_after_bytes/1048576:undefined}}/>
     <p>{str(m.evaluation_method)}</p>{m.evaluation_split!=null&&<Badge value={m.evaluation_split}/>}
-    {matrix.length>0&&<><h3>{t("Confusion matrix")}</h3><Table heads={['Actual / predicted',...labels]}>{matrix.map((row,i)=><tr key={i}><th scope="row">{t(pretty(labels[i]))}</th>{(row as unknown[]).map((v,j)=><td key={j}>{num(v)}</td>)}</tr>)}</Table></>}
+    {matrix.length>0&&<><h3>{t("Confusion matrix")}</h3><Table className="confusion-matrix" heads={['Actual / predicted',...labels]}>{matrix.map((row,i)=><tr key={i}><th scope="row">{t(pretty(labels[i]))}</th>{(row as unknown[]).map((v,j)=><td key={j} className={Number(v)>0?i===j?'matrix-correct':'matrix-error':'matrix-zero'}>{num(v)}</td>)}</tr>)}</Table></>}
     <Curve title={t("Precision by recall")} data={m.pr_curve} x="recall" y="precision"/>
     <Curve title={t("Detection rate by false-positive rate")} data={m.roc_curve} x="fpr" y="tpr"/>
     {Array.isArray(m.threshold_analysis)&&<details><summary>{t("Threshold sensitivity on evaluation data")}</summary><Table heads={['Threshold','Precision','Recall','False-positive rate']}>{m.threshold_analysis.map((point,i)=>{const v=obj(point);return <tr key={i}><td>{num(v.threshold)}</td><td>{pct(v.precision)}</td><td>{pct(v.recall)}</td><td>{pct(v.false_positive_rate)}</td></tr>})}</Table></details>}
@@ -99,10 +109,10 @@ export function ModelDetails({entry,me,appName}:{entry:Entry,me:Me,appName?:stri
     <h3>{t("Evaluation and configuration")}</h3><Json value={{hyperparameters:m.hyperparameters,baseline:m.baseline,deterministic_rules:m.deterministic_rules,score_distribution:m.score_distribution,legitimate_spikes:m.legitimate_spikes,selection:d.validation_selection}}/>
     {d.approved_at!=null&&<p>{t("Approved")+" "}{new Date(str(d.approved_at)).toLocaleString()}</p>}
     {me.role==='owner'&&d.pipeline==='application'&&m.deployable===true&&entry.status!=='active'&&
-      <Action label={entry.status==='evaluated'?'Approve model':entry.status==='archived'?'Roll back to version':'Activate model'} submit={async()=>{
+      <section className="case-action"><h3>{t('Deployment status')} <Badge value={entry.status}/></h3><Action label={entry.status==='evaluated'?'Approve model':entry.status==='archived'?'Roll back to version':'Activate model'} submit={async()=>{
         const action=entry.status==='evaluated'?'approve':'activate'
         await api('/models/'+entry.id+'/'+action,'POST')
-      }}/> }
+      }}/></section>}
 
   </>
 }
@@ -139,9 +149,9 @@ export function ComparisonChart({models,apps}:{models:Entry[],apps:{id:string,na
   }))
   return <figure className="metric-curve comparison-chart"><figcaption>{t("Compare selected experiments")}</figcaption>
     <label>{t("Metric")}<select value={metric} onChange={e=>setMetric(e.target.value as keyof typeof comparisonMetrics)}>{Object.entries(comparisonMetrics).map(([id,label])=><option value={id} key={id}>{t(label)}</option>)}</select></label>
-    <ResponsiveContainer width="100%" height={185}><BarChart data={data} margin={{top:12,right:18,left:0,bottom:4}}>
-      <CartesianGrid vertical={false} opacity={.25}/><XAxis dataKey="slot" stroke="var(--cc-muted)"/><YAxis width={62} domain={[0,1]} tickFormatter={pct} stroke="var(--cc-muted)"/>
-      <Tooltip formatter={pct} labelFormatter={slot=>data.find(r=>r.slot===slot)?.name||slot}/><Bar dataKey="value" name={comparisonMetrics[metric]} fill="#159e90" maxBarSize={76} isAnimationActive={false}/>
+    <ResponsiveContainer width="100%" height={195} minWidth={0}><BarChart data={data} margin={{top:12,right:18,left:0,bottom:4}} accessibilityLayer>
+      <CartesianGrid vertical={false} stroke="var(--cc-border)" strokeDasharray="3 4"/><XAxis dataKey="slot" stroke="var(--cc-muted)"/><YAxis width={56} domain={[0,1]} tickFormatter={pct} stroke="var(--cc-muted)"/>
+      <Tooltip formatter={pct} labelFormatter={slot=>data.find(r=>r.slot===slot)?.name||slot} contentStyle={chartTooltip} itemStyle={{color:'var(--cc-fg)'}} cursor={{fill:'var(--cc-card)'}}/><Bar dataKey="value" name={t(comparisonMetrics[metric])} fill="var(--cc-accent)" maxBarSize={76} radius={[4,4,0,0]} isAnimationActive={false}/>
     </BarChart></ResponsiveContainer>
     <ol className="comparison-legend">{data.map(r=><li key={r.slot}><b>{r.name}</b><small>{[r.application,r.dataset,pct(r.value)].filter(Boolean).join(' · ')}</small></li>)}</ol>
     <details><summary>{t('Selected model configurations')}</summary>

@@ -196,6 +196,7 @@ def model_health(c=Depends(context)):
     return [
         {
             "application": app.name,
+            "application_id": app.id,
             "model_id": model.id,
             "model": model.name,
             "monitoring": model.data.get("monitoring", {}),

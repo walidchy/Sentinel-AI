@@ -11,7 +11,7 @@ A lightweight security operations console for local application telemetry. Regis
 - Import versioned datasets, train models in ML Studio, inspect errors, approve or roll back a version, and monitor drift.
 - Manage workspace members, ingestion keys, sessions, notification quiet hours, and scheduled retention. The console supports English and French.
 
-[Live monitoring](docs/screenshots/live-event-explorer.png) · [Model comparison](docs/screenshots/model-comparison.png) · [Incident investigation](docs/screenshots/incident-timeline.png) · [Administration](docs/screenshots/retention-settings.png)
+[Mobile dashboard](docs/screenshots/mobile-dashboard.png) · [Live monitoring](docs/screenshots/live-event-explorer.png) · [Model comparison](docs/screenshots/model-comparison.png) · [Incident investigation](docs/screenshots/incident-timeline.png) · [Administration](docs/screenshots/retention-settings.png)
 
 ## Architecture
 

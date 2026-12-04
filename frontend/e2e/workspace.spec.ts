@@ -15,6 +15,7 @@ test('demo renders stored telemetry and model evaluation, including on mobile',a
   await expect(page.getByRole('heading',{name:'Security overview'})).toBeVisible()
   const sample=process.env.SENTINEL_SCREENSHOTS==='1'?'51,000':'3,600'
   await expect(page.getByRole('link',{name:'Events '+sample})).toBeVisible()
+  await expect(page.locator('.ops-models li').first()).toBeVisible()
   await screenshot(page,'security-dashboard')
   for(const [slug,title,name] of [
     ['applications','Applications','applications'],['events','Event explorer','live-event-explorer'],
@@ -25,9 +26,11 @@ test('demo renders stored telemetry and model evaluation, including on mobile',a
   ]){
     await page.goto('/console/'+slug)
     await expect(page.getByRole('heading',{name:title,exact:true})).toBeVisible()
-    if(['applications','events','alerts','incidents','rules','datasets','features','comparison','models','reports'].includes(slug)){
+    if(['applications','events','alerts','incidents','rules','features','comparison','models','reports'].includes(slug)){
       await expect(page.locator('tbody tr:visible').first()).toBeVisible()
     }
+    if(slug==='datasets')await expect(page.locator('.dataset-card').first()).toBeVisible()
+    if(slug==='studio')await expect(page.getByRole('heading',{name:'Active model health'})).toBeVisible()
     if(slug==='comparison'){
       await page.getByRole('checkbox',{name:/^Compare /}).nth(0).check()
       await page.getByRole('checkbox',{name:/^Compare /}).nth(1).check()
@@ -56,8 +59,10 @@ test('demo renders stored telemetry and model evaluation, including on mobile',a
   await page.getByRole('combobox',{name:'Search console pages'}).fill('Use light theme')
   await page.getByRole('option',{name:'Use light theme'}).click()
   await expect(page.locator('.console-root')).toHaveClass(/console-light/)
+  await expect(page.locator('.ops-models li').first()).toBeVisible()
   await screenshot(page,'light-theme')
   await page.setViewportSize({width:375,height:850})
+  await screenshot(page,'mobile-dashboard')
   await page.getByRole('button',{name:'Open navigation'}).click()
   await expect(page.getByRole('navigation',{name:'Console navigation'})).toBeVisible()
   await screenshot(page,'mobile-console')
@@ -65,6 +70,43 @@ test('demo renders stored telemetry and model evaluation, including on mobile',a
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(376)
   await page.getByRole('button',{name:'Afficher la console en français'}).click()
   await expect(page.getByRole('heading',{name:'Vue d’ensemble de la sécurité'})).toBeVisible()
+})
+
+test('overview opens scoped events and fits the investigation console at 320px',async({page})=>{
+  await page.goto('/demo')
+  const application=page.getByRole('combobox',{name:'Application',exact:true})
+  const [applicationId]=await application.selectOption({label:'LifeOS Sandbox'})
+  await page.getByRole('combobox',{name:'Date range'}).selectOption('30')
+  await expect(page.getByRole('link',{name:'Applications 1',exact:true})).toBeVisible()
+  await expect(page.locator('.ops-models li')).toHaveCount(1)
+  await expect(page.locator('.ops-models li')).toContainText('LifeOS Sandbox')
+  const latest=page.locator('.ops-queue a.mono').first()
+  const event=await latest.innerText()
+  await latest.click()
+  const detail=page.getByRole('dialog')
+  await expect(detail.getByRole('heading',{name:event,exact:true})).toBeVisible()
+  await expect(detail.getByRole('heading',{name:'Related event timeline'})).toBeVisible()
+  await detail.getByRole('button',{name:'Close'}).click()
+  await expect(page.getByRole('combobox',{name:'Application',exact:true})).toHaveValue(applicationId)
+  await expect(page.getByRole('combobox',{name:'Date range'})).toHaveValue('30')
+  await page.getByRole('button',{name:'Pause live updates'}).click()
+  await expect(page.getByRole('status').filter({hasText:'Live updates paused'})).toBeVisible()
+
+  await page.setViewportSize({width:320,height:750})
+  for(const [slug,title] of [['overview','Security overview'],['events','Event explorer'],['alerts','Alerts'],
+    ['incidents','Incidents'],['datasets','Datasets'],['studio','ML Studio'],['comparison','Model comparison'],['models','Model registry']]){
+    await page.goto('/console/'+slug)
+    await expect(page.getByRole('heading',{name:title,exact:true})).toBeVisible()
+    if(slug==='overview')await expect(page.getByRole('heading',{name:'Latest events'})).toBeVisible()
+    if(slug==='datasets')await expect(page.locator('.dataset-card').first()).toBeVisible()
+    if(slug==='studio')await expect(page.locator('.studio-health tbody tr').first()).toBeVisible()
+    if(['events','alerts','incidents','comparison','models'].includes(slug))await expect(page.locator('tbody tr').first()).toBeVisible()
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth),slug).toBeLessThanOrEqual(320)
+  }
+  await page.getByRole('button',{name:'Open navigation'}).click()
+  await expect(page.locator('#cc-sidebar').getByRole('button',{name:'Close navigation'})).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button',{name:'Open navigation'})).toBeFocused()
 })
 
 test('owner registers an application and receives one-time scoped credentials',async({page})=>{
