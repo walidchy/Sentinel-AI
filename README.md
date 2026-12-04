@@ -34,7 +34,7 @@ If the launcher reports an occupied web or API port, set `FRONTEND_PORT` or `BAC
 3. Open **Incidents** to see how an analyst groups alerts and records findings on a timeline. In your own workspace, an owner or analyst can record feedback, resolve an incident, and generate a report.
 4. Open **Model comparison** to inspect the dataset, confusion matrix, false positives, and inference cost behind an experiment.
 
-The seeded demonstration contains 51,000 synthetic events across fictional LifeOS, AutoSphere, and portfolio applications. The screenshots use a smaller isolated browser-test fixture. [Explore the screenshots](docs/screenshots/)
+The seeded demonstration contains 51,000 synthetic events across fictional LifeOS, AutoSphere, and portfolio applications. The screenshots use an isolated demonstration database. [Explore the screenshots](docs/screenshots/)
 
 ## How detection works
 
@@ -43,7 +43,7 @@ The seeded demonstration contains 51,000 synthetic events across fictional LifeO
 | Application monitoring | Scoped application events become time windows containing request frequency, authentication outcomes, HTTP errors, route diversity, and latency. Rules and an approved application model score those windows. | Synthetic scenario results and reviewed application datasets are tracked with their model versions. |
 | Network research | A separate preprocessing and classification pipeline accepts compatible UNSW-NB15 network-flow features. | The experiment records partition provenance, class balance, model selection, precision, recall, F1, and error counts. |
 
-The initial LifeOS demo illustrates why these measurements matter. Isolation Forest reached **92.90% accuracy**, yet found just **3 of 11** suspicious held-out windows. The confusion matrix makes the missed activity visible. Performance on live customer applications still requires evaluation with authorized data. [Measured results and limitations](docs/FINAL_REPORT.md) · [Datasets, citations, and reproduction](docs/ML.md)
+The local demo starts with three approved synthetic application models. On independently generated evaluation windows, the selected models found **73.9%** of suspicious LifeOS windows, **75.0%** for AutoSphere and **70.6%** for Portfolio. Model details show measured precision, recall, errors, and the operating curves. The network registry presents the corrected UNSW split and its false-positive rate separately. [Measured results and limitations](docs/FINAL_REPORT.md) · [Datasets, citations, and reproduction](docs/ML.md)
 
 ## Connect your own application
 
