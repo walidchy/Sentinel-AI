@@ -16,3 +16,11 @@
 - Completed an independent compatible NetFlow research study on sampled UQ capture data. Its 97.01% false-positive rate shows why the transfer model is unsuitable for alerting.
 - Added named workspace views, a related-event timeline, permission-scoped global search, quick actions, compound rules, owner model approvals, dataset lineage protection and per-feature drift rates.
 - Verified browser workflows for model comparison, light and dark themes, French console, live ingest, saved views, dataset creation, training, approval and activation.
+
+
+## Portfolio delivery
+
+- Finished local onboarding with a scoped test event, and expanded the dashboard, homepage, dataset history, active-model health, incident evidence, and administration.
+- Verified login through incident resolution and exports in Chrome, including dataset import, rule editing and French security settings.
+- Verified the Windows launcher opened the default browser and shut down its owned services. Captured the portfolio assets from a synthetic workspace.
+- Preserved the benchmark and application results. The final report records operational limits and the remaining production requirements.

@@ -1,6 +1,6 @@
 # Application integrations
 
-Register LifeOS and AutoSphere as separate applications in Sentinel AI. Give each its own private ingestion credential. Set `SENTINEL_ENDPOINT` to `http://127.0.0.1:8000/api/v1/ingest/events` for development on the same laptop. Use the approved HTTPS endpoint when the applications run on another host.
+Register LifeOS and AutoSphere as separate applications in Sentinel AI. Give each its own private ingestion credential. The registration dialog can send a benign test event. Open the linked application event view to confirm its arrival. Set `SENTINEL_ENDPOINT` to `http://127.0.0.1:8000/api/v1/ingest/events` for development on the same laptop. Use the approved HTTPS endpoint when the applications run on another host.
 
 Each example builds the payload from a route template, an operation outcome, and optional timing. Keep bodies, query strings, tokens, cookies, and customer identifiers outside telemetry. If the application sends a `source_id`, use an app-scoped pseudonym or an opaque reference authorized for monitoring. Sentinel stores a keyed pseudonym. `event_id` remains stable across retries so repeated submissions are deduplicated. The HTTP endpoint accepts a single event or up to 200 in `{"events":[...]}`.
 

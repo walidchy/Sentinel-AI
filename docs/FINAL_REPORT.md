@@ -1,6 +1,6 @@
 # Sentinel AI final report
 
-Verified application revision `8b5729a988f94596132d8db6f7af830dc4916507`. This report records the measured release, its verification and the remaining product requirements.
+Verified application revision `2e6d2755b0e201a5e9a202829ecf14bdb1669e03`. The essential local workflows pass browser verification on the HP laptop. The prototype is ready for academic demonstration and portfolio review. Production validation remains a separate requirement.
 
 ## Scope and architecture
 
@@ -18,57 +18,57 @@ Each numbered item maps to the source specification. Partial means the core capa
 | 2 | Hardware | Partial | CPU-only, bounded ingestion and data limits. Single in-process training worker. |
 | 3 | Technology | Partial | React, Vite, Tailwind, React Router, TanStack Query and Table, Radix, Recharts, React Hook Form, Zod, FastAPI, SQLAlchemy, Alembic and PostgreSQL. Verify remaining tooling requirements against the original brief. |
 | 4 | Architecture | Partial | Modular monolith with separate identity, monitoring, evaluation, normalization and operations code. Some operations share the API module. |
-| 5 | Public website | Partial | Homepage, interactive labeled simulation, integration links, FAQ and account entry. |
+| 5 | Public website | Partial | Bilingual public product page with an animated event-processing diagram, interactive synthetic stream, integrations and links into the rendered console. Extended public documentation remains open. |
 | 6 | Visual identity | Completed and verified | Original mark, theme tokens and light and dark modes. |
-| 7 | Authentication and roles | Partial | Registration, login, logout, recovery code reset, profile, password changes and sessions. Email verification, TOTP and a platform administrator role remain open. |
-| 8 | Applications | Partial | Create, edit and archive, keys, counts and last event. Application URL and per-app notification preferences remain open. |
+| 7 | Authentication and roles | Partial | Registration, sign-in, recovery codes, password changes, scoped roles, session listing and bulk revocation. TOTP and email verification remain production work. |
+| 8 | Applications | Partial | Registration, editing, archive and restore, scoped credential lifecycle, telemetry health and onboarding smoke event. Per-app role grants remain open. |
 | 9 | Integration | Completed and verified | Scoped credentials, rotation, revoke, bounded payload and retry-limited asynchronous examples for Laravel, Express and FastAPI. |
-| 10 | Normalization | Partial | Strict fields, normalized routes, pseudonyms and validated CSV/JSON imports for events and datasets. Free-form log ingestion and quarantine remain open. |
+| 10 | Normalization | Partial | Normalized routes, pseudonyms, bounded structured imports, schema and column checks, and rejection of conflicting duplicate rows. Quarantine and free-form normalization remain open. |
 | 11 | Event explorer | Completed and verified | Live stream with polling fallback, exact local-time input, advanced filters, named server-side views, configurable columns, pagination, evidence drawer, event timeline and authorized CSV export. |
 | 12 | Features | Completed and verified | Consistent UTC windowing, missing treatment, supervised labels and chronological holdout. |
 | 13 | Detection models | Completed and verified | Application statistical and supervised detectors, Isolation Forest, and bounded DBSCAN exploration. The separate flow study also compares Extra Trees and HistGradientBoosting. |
 | 14 | Rules | Partial | Compound any/all rules, two comparison operators, per-rule notification controls and observed predicate evidence. Broader rule families and dry-run tools remain open. |
 | 15 | Hybrid scoring | Partial | Validation-selected blend of contextual statistics, rules, Isolation Forest and Extra Trees in the demo. Calibrated production risk and broader analyst feedback correlation remain open. |
-| 16 | Dataset management | Partial | Version lineage with protected ancestor deletion, previews, histograms, class counts, correlations, CSV/JSON imports and immutable snapshots. Broader import formats and provenance remain open. |
-| 17 | ML Studio | Partial | Dataset and algorithm controls, actual worker stages, cooperative cancellation, experiment history, curves and thresholds. Estimator-level progress and in-UI network research remain open. |
+| 16 | Dataset management | Completed and verified | Mapped CSV/JSON imports, conflicts and duplicate analysis, summaries, class distribution, feature types and correlations, version history, archive/restore, guarded deletion and eligibility checks. Public flow studies use a separate pipeline. |
+| 17 | ML Studio | Partial | CPU training with actual stages, job history and cancellation, validation views, dataset lineage and deployment controls. Fine-grained estimator progress remains open. |
 | 18 | Evaluation | Partial | Grouped network development validation with frozen thresholds, same-window synthetic application comparisons and experimental transfer research. Production labels and broader independent verification remain open. |
 | 19 | Model comparison | Completed and verified | Interactive metric and configuration comparison covers algorithm, dataset lineage, predictors, training parameters, evaluation and deployed state. |
 | 20 | Explainability | Partial | Rule thresholds, model versions, observed and expected features, tree paths and global importance. SHAP remains deferred. |
-| 21 | Model registry | Partial | Owner approval, activation, archived-version rollback, integrity verification and audit history. Approver separation and release notes remain open. |
-| 22 | Model monitoring | Partial | Per-feature shift rates, distinct-window model flag rates, prediction counts and latency. Label-based quality drift remains open. |
-| 23 | Dashboard | Partial | Database-backed application counts, volume, detection counts, errors and incident counts. Additional drilldowns and plots remain open. |
+| 21 | Model registry | Partial | Signed artifacts, owner approval, activation and rollback. Dataset lineage, features, parameters and evaluation are inspectable. Independent approver separation and an editable model draft stage remain open. |
+| 22 | Model monitoring | Partial | Active-model health with distinct sampled windows, inference time, feature shift and flag-rate warnings. Calibration and label-based degradation estimates remain open. |
+| 23 | Dashboard | Partial | Hourly and daily backed event volume, operations metrics, alert and incident queues and application filters. Additional production drilldowns remain open. |
 | 24 | Alerts | Partial | Evidence, status, feedback, analyst assignment, compound predicate results, bulk acknowledgment and audit trails. Broader correlation remains open. |
-| 25 | Incidents | Partial | Alert grouping, direct links to alert evidence, notes, assignee, timeline, lifecycle and incident-specific PDF. Evidence holds remain open. |
+| 25 | Incidents | Completed and verified | Scoped incident lifecycle, analyst assignment, time bounds, affected applications, resolution notes, linked alerts and retained evidence snapshots with export and owner release. |
 | 26 | Source activity | Partial | Pseudonymous counts and first and last observed time. Source incident and alert pivots remain open. |
 | 27 | Recommendations | Partial | Defensive rule and model review guidance. Rich contextual checklists remain open. |
 | 28 | Response | Partial | Manual lifecycle, notes and assignee. Developer notifications and incident export remain open. |
 | 29 | Health | Partial | Last event, credential state, one-hour telemetry freshness and timing/error statistics. Active health probes remain open. |
-| 30 | Notifications | Partial | Workspace severity floor, UTC quiet hours and rule-specific in-app notification controls. Email delivery remains open. |
-| 31 | Reports | Partial | Report filters, analyst findings, PDF and CSV, plus incident-specific PDFs. Rich report templates remain open. |
-| 32 | Administration | Partial | Workspace membership assignment and removal, retention, sessions, jobs, notifications and audit. Platform-wide administration remains open. |
+| 30 | Notifications | Partial | In-app alert and training notifications, read state, severity floor, UTC quiet hours and per-rule controls. Email and wider operational notification coverage remain open. |
+| 31 | Reports | Partial | Workspace and application reports, stored findings, localized PDF and CSV labels, and incident evidence PDFs. Broader templates remain open. |
+| 32 | Administration | Partial | Owner administration for membership, workspace naming and switching, session revocation, alerts policy, retention, credential management and audit. Platform-wide administration remains open. |
 | 33 | CRUD experience | Partial | Forms, named saved views, selectable event columns, responsive tables, details and timeline. Cross-module saved views and richer editing controls remain open. |
 | 34 | Command palette | Completed and verified | Keyboard navigation, permission-scoped global search, quick incident and application creation, and appearance switching. |
-| 35 | Motion | Partial | Animated logo, startup status, event arrivals, charts, worker stages and skeleton loaders with reduced-motion support. Remaining animation and feedback coverage is open. |
-| 36 | Errors | Partial | Branded 401/403/404/500/503, network and offline states, including a console error boundary. Dedicated treatment for every requested status remains open. |
-| 37 | Responsive and accessible | Partial | Responsive browser checks, keyboard-accessible controls and English/French shell, sign-in and core workflows. Dynamic server text, report and export contents, and secondary vocabulary retain some English. |
+| 35 | Motion | Partial | Animated brand, startup indicator, event processing diagram, streamed event highlights, training stages, data skeletons, drawer transitions and action feedback with reduced motion. Additional requested motion across workflows remains open. |
+| 36 | Errors | Partial | Responsive branded 401, 403, 404, 500, 503 and offline states and localized endpoint errors. Coverage of every requested status and recovery action remains open. |
+| 37 | Responsive and accessible | Partial | Verified responsive English and French workflows, accessible navigation, labeled forms and localized report controls. Historical model narratives and analyst notes retain their source language. A formal accessibility audit remains open. |
 | 38 | Database | Completed and verified | Dedicated PostgreSQL databases, relational tenancy, constraints, migrations and private artifact metadata. |
 | 39 | REST API | Completed and verified | Versioned endpoints and OpenAPI for the implemented modules. |
-| 40 | Security engineering | Partial | Argon2, strict cookies, origin check, validation, quotas, scoped queries, pseudonyms and authenticated model artifacts. Independent production audit remains open. |
-| 41 | Privacy and retention | Partial | Data minimization, restricted export, and owner-enabled manual or scheduled bounded retention cleanup. Incident holds remain open. |
+| 40 | Security engineering | Partial | Workspace-scoped authorization, strict cookies, auth throttling, credential rotation, replay deduplication, upload validation, bounded body handling and signed model loading. Independent production audit remains open. |
+| 41 | Privacy and retention | Partial | Retention preview, audited bounded scheduled and manual cleanup, independently retained sanitized incident snapshots and owner release. Enterprise legal-hold policy remains open. |
 | 42 | Audit | Partial | Key changes, reviews, reports, model activation and retention records. Formal append-only database privileges remain open. |
-| 43 | Performance | Partial | Bounded work, database indexes, sampled training peak RSS, and local HTTP measurements. Sustained load and query plan profiling remain open. |
+| 43 | Performance | Partial | Measured one-core fitting, local service RSS/latency, bounded event and record queries and a short ingestion profile. Sustained production workloads remain open. |
 | 44 | Demo | Completed and verified | Guarded independent workspace, synthetic applications, detections and real experiment records. |
-| 45 | Automated tests | Partial | Focused app and model pipeline tests with browser tests. Coverage remains incomplete. |
-| 46 | Functional demonstration | Completed and verified | Owner workflow spans integration, evidence, detection, incident, and report export. |
-| 47 | Windows launcher | Completed and verified | Independent cluster and dependency preflight, local health checks and owned process cleanup. |
+| 45 | Automated tests | Partial | Backend and rendered Chrome coverage of essential local workflows. Exhaustive concurrency, browser and adversarial testing remain open. |
+| 46 | Functional demonstration | Completed and verified | Browser-verified owner workflow from login and app integration through dataset import, training, approval, alert review, incident resolution, exports and administration. |
+| 47 | Windows launcher | Completed and verified | Cold Windows launch opens the default browser, preloads signed active models, rejects port conflicts, and stops owned services on console shutdown. |
 | 48 | Repository | Completed and verified | Dedicated Git root, ignored secrets, runtime data and binaries, setup instructions and tests. |
 | 49 | GitHub | Completed and verified | Local milestones and authorized GitHub repository. |
 | 50 | Production preparation | Partial | Deployment and storage guidance. Public deployment and formal review remain open. |
 | 51 | Roadmap | Partial | Core connected features across phases are present. Remaining coverage is recorded here. |
-| 52 | Screenshots | Partial | Screenshots generated from actual demo interfaces where browser verification passes. |
+| 52 | Screenshots | Completed and verified | Rendered synthetic screenshots include public, desktop and mobile views, rule editing, dataset analysis, model evidence, administration, and the main application cover. |
 | 53 | Final report | Completed and verified | Current feature inventory, measurements, and known limitations. |
 
-Of the 53 requirements, 38 are partial and 15 are completed and verified. The count fell from 13 to 12 at `a06a3b5` because requirement 18 was reclassified after the reversed UNSW partitions were identified. The results previously counted as complete depended on that benchmark. The item stays partial while real application labels and independent validation of the 40-feature UNSW model remain open. The event explorer, comparison dashboard and command palette now meet their core requirements.
+Of the 53 requirements, 18 are completed and verified and 35 are partial. Dataset management, incident management, and portfolio evidence passed the completion checks in this delivery. The count fell from 13 to 12 at `a06a3b5` because requirement 18 was reclassified after the reversed UNSW partitions were identified. The results previously counted as complete depended on that benchmark. The item stays partial while real application labels and independent validation of the 40-feature UNSW model remain open. The event explorer, comparison dashboard and command palette now meet their core requirements.
 
 ## Data provenance and deployment
 
@@ -198,22 +198,34 @@ The official Apache structured sample contains 2,000 rows. Its severity counts w
 
 ### Resource measurements
 
+A loopback smoke run loaded the active PostgreSQL demo and measured 12 warmed HTTP requests per endpoint through Vite. Browser verification was also running on the laptop during this sample.
+
+| View | Median | p95 | JSON bytes |
+| --- | ---: | ---: | ---: |
+| Seven-day dashboard | 209.6 ms | 237.1 ms | 22,320 |
+| 24-hour dashboard | 69.6 ms | 98.6 ms | 22,520 |
+| First event page | 100.6 ms | 114.9 ms | 16,944 |
+| Model registry list | 67.0 ms | 86.9 ms | 69,660 |
+
+The launcher waited 9.64 seconds for API and frontend readiness after starting the services. Launcher, API, Vite, esbuild and PostgreSQL processes totaled 656.3 MiB resident memory. The process sum can double-count shared pages and excludes browsers.
+
 The benchmark ran on the HP laptop’s Intel Core i5-1235U with 10 physical cores, 12 logical processors and 16 GB installed memory. All reported model fits limited estimator and numerical work to one core.
 
 Twenty warmed in-process requests per endpoint against PostgreSQL measured 63.9 ms median for the dashboard, 34.8 ms for the first event page and 5.2 ms for a scoped search. The API process occupied 212.6 MiB RSS during this check. The new registry list returned 69,660 bytes for 44 models, down from 625,678 bytes for the full response. Detailed curves, examples and explanations load when an analyst opens a model.
 
 In the prior release, the summed resident memory of the Python launcher and API, Node, esbuild and private PostgreSQL processes was 674.2 MiB. This sum can count shared pages multiple times and excludes Chrome. Fitting used one estimator worker, with sampled process CPU near one logical core. A short PostgreSQL profiling transaction processed 2,000 authorized synthetic events in ten batches with rule evaluation enabled. The measured service path handled about 6,449 events per second, with 29.5 ms median per batch. The transaction was rolled back. This isolates ingestion and excludes network overhead and commit time. A bounded 51-row query had a 0.156 ms PostgreSQL execution time using the `ix_event_time` index. Sustained ingestion and Chrome memory remain unmeasured.
 
-The chart vendor and console are separate build chunks. The largest chunks were about 484 kB and 447 kB uncompressed, or 138 kB and 143 kB gzip. The console page code was about 100 kB uncompressed.
+The chart vendor and console are separate build chunks. The largest JavaScript chunks are about 484 kB and 464 kB uncompressed, or 138 kB and 149 kB gzip. The console page chunk is about 116 kB uncompressed.
 
-## Verification
+## Functional and visual verification
 
-- Ten Pytest tests and eight subtests exercised credential issuance and rotation, duplicate event handling, route redaction, exact-date filtering and CSV, alert assignment and acknowledgment, training and model activation, incident evidence PDFs, scheduled retention, workspace isolation and rejection of unsigned model files.
-- Two Vitest tests and nine Playwright tests passed. Chrome covered 320–1,600 px widths, dark and light themes, the French console, global search and quick actions, live event delivery and timeline, saved views, dataset creation, training, explicit approval and model activation. Screenshots use an isolated 51,000-event demonstration database and fitted independent-cohort models.
-- Ruff, TypeScript, ESLint, production build and Python dependency checks passed. Starlette reported its existing TestClient deprecation. Vite emitted annotation warnings from dependencies.
-- The Windows launcher passed the startup smoke test against both migrated PostgreSQL databases with the active models. The profiling wrapper's console signal did not shut down its detached services. Those profiling processes were identified and stopped, and the standard smoke test then passed again.
+- **Essential local workflows passed.** Chrome verified registration and sign-in, scoped key issuance, a live integration test event, event filtering and saved views, timeline drilldown, rule editing, JSON dataset upload and version history, training, approval and activation, alert review, incident resolution, PDF and CSV downloads, notification settings, scheduled-retention configuration, and the French account interface.
+- Ten Pytest tests and eight subtests verified retention after expiry, preserved evidence, duplicate imports, session revocation, credential rotation, query escaping, restrictive cookies, cross-origin rejection, workspace isolation, and model integrity. Two Vitest tests passed. All ten Playwright tests passed with both the standard fixture and the full screenshot fixture. The browser suite covers viewports from 320 to 1,600 px and both themes.
+- Ruff, TypeScript, ESLint, the production build and dependency compatibility checks passed. Starlette and Vite reported dependency warnings during the checks.
+- The actual batch launcher opened Microsoft Edge after both health checks, with signed active models loaded. A parallel preflight rejected the occupied API port and the running app continued to answer health checks. A Windows console break stopped the owned services and released ports 5173, 8000 and 55432.
+- The dashboard shows hourly or daily telemetry and recent investigations. The public site illustrates event processing, and the console includes active-model health, evidence tables, real operation feedback, and English and French controls and export labels.
 
-[Portfolio cover](../sentinel-ai.png) · [Screenshot collection](screenshots/) · [Dashboard](screenshots/security-dashboard.png) · [Application confusion matrix](screenshots/confusion-matrix.png)
+[Portfolio cover](../sentinel-ai.png) · [Public homepage](screenshots/public-homepage.png) · [Model evidence](screenshots/explainable-ai.png) · [Incident timeline](screenshots/incident-timeline.png) · [Retention settings](screenshots/retention-settings.png) · [All screenshots](screenshots/)
 
 ## Local startup
 
@@ -221,10 +233,10 @@ Existing installations can open `Start-SentinelAI.bat`. It connects to the priva
 
 ## Security verification and cleanup
 
-The isolated workflow verified rejection of cross-workspace search and records, foreign saved views, unapproved model activation, invalid or rotated app credentials, cross-origin state changes, oversize requests, malformed event fields and tampered serialized artifacts. Searches use bound parameters with literal LIKE escaping. The browser renders telemetry as text, and responses retain restrictive security headers. The existing bounded import, ingestion, model jobs and cleanup protections remain in place. Integration examples keep delivery outside the monitored request path and bound queue sizes, timeouts and retries. This verification covers local behavior. Independent security testing remains open. [Integration examples](INTEGRATION.md)
+The local checks verified escaped search terms, foreign-record rejection, role checks, cross-origin write rejection, strict session cookies, revocation of other sessions, application key rotation, oversize-request rejection, and refusal to deserialize unsigned artifacts. A browser test displayed an HTML-like report title as literal text. Import validation rejects duplicate field names, mapping collisions and conflicting event IDs. HTTP write bodies are capped, limited to eight concurrent requests and time-bounded while receiving. Login and password changes serialize on the account row. Integration examples keep delivery outside the monitored request path and bound queue sizes, timeouts and retries. This verification covers local behavior. Independent security testing remains open. [Integration examples](INTEGRATION.md)
 
-Removed the superseded model-comparison styles and temporary dataset transfer artifacts. Raw data, sampled data, signed artifacts, and test working directories remain ignored. The research-only Parquet reader is installed outside the application environment. The event explorer now uses the previously declared TanStack Table dependency.
+Removed an unused dashboard chart decoration and replaced the homepage screenshot glob with a single image import. The retained browser suite uses disposable databases. Raw datasets, captured logs, local test output and signed models stay in ignored runtime paths. The repository includes source, tests, migrations, documentation and curated synthetic screenshots.
 
 ## Remaining production work
 
-Validate the registered 40-feature classifier on a compatible independent corpus and application models on authorized, independently labeled telemetry. Operational work includes sustained throughput profiling, an independent security review, advanced role and permission coverage, incident evidence holds, and stronger approval and model-monitoring workflows. The numbered inventory documents the remaining product and interface gaps.
+Validate the registered 40-feature classifier on a compatible independent corpus and application models on authorized, independently labeled telemetry. Operational work includes sustained throughput profiling, an independent security review, advanced role and permission coverage, incident legal holds, and stronger approval and model-monitoring workflows. The numbered inventory documents the remaining product and interface gaps.
