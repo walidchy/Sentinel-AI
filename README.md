@@ -13,6 +13,8 @@ A lightweight security operations console for local application telemetry. Regis
 
 [Mobile dashboard](docs/screenshots/mobile-dashboard.png) · [Live monitoring](docs/screenshots/live-event-explorer.png) · [Model comparison](docs/screenshots/model-comparison.png) · [Incident investigation](docs/screenshots/incident-timeline.png) · [Administration](docs/screenshots/retention-settings.png)
 
+On phones, **Open navigation** moves keyboard focus into the menu. Press **Escape** to return to the trigger. Following a page link or switching to a wider viewport moves focus to the console content.
+
 ## Architecture
 
 ```mermaid
