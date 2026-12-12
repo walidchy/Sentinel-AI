@@ -43,17 +43,19 @@ export function Modal({title,close,children}:{title:string,close:()=>void,childr
     if(trigger.current instanceof HTMLElement&&trigger.current.isConnected){e.preventDefault();trigger.current.focus({preventScroll:true})}
   }}><header><Dialog.Title>{title}</Dialog.Title><Dialog.Close aria-label={t("Close")}><X size={19}/></Dialog.Close></header>{children}</Dialog.Content></Dialog.Portal></Dialog.Root>
 }
-export function Action({children,submit,label,success}:{children?:ReactNode,submit:(f:FormData)=>Promise<unknown>,label:string,success?:string}){
+export function Action({children,submit,label,success,disabled=false}:{children?:ReactNode,submit:(f:FormData)=>Promise<unknown>,label:string,success?:string,disabled?:boolean}){
   const t=useText()
   const [error,setError]=useState('')
   const [pending,setPending]=useState(false)
   const [saved,setSaved]=useState(false)
   const cache=useQueryClient()
   async function send(e:FormEvent<HTMLFormElement>){
-    e.preventDefault();setPending(true);setSaved(false);setError('')
+    e.preventDefault()
+    if(disabled||pending)return
+    setPending(true);setSaved(false);setError('')
     try{await submit(new FormData(e.currentTarget));setSaved(true);void cache.invalidateQueries()}catch(e){setError((e as Error).message)}finally{setPending(false)}
   }
-  return <form className="form-grid" onSubmit={send}>{children}<Alert text={error}/><button className="btn primary" disabled={pending}>{t(pending?'Working…':label)}</button>{success&&saved&&<small className="notice success" role="status"><Check size={14}/>{t(success)}</small>}</form>
+  return <form className="form-grid" onSubmit={send}>{children}<Alert text={error}/><button className="btn primary" disabled={pending||disabled}>{t(pending?'Working…':label)}</button>{success&&saved&&<small className="notice success" role="status"><Check size={14}/>{t(success)}</small>}</form>
 }
 export function AppSelect({apps,optional,value,onChange}:{apps:App[],optional?:boolean,value?:string,onChange?:(value:string)=>void}){
   const t=useText()

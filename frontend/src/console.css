@@ -215,6 +215,8 @@ td small { display:block; color:var(--cc-muted); }
   border-bottom:1px solid var(--cc-border);
 }
 .event-feed-state { display:flex; align-items:center; gap:7px; color:var(--cc-muted); font-size:.81rem; font-weight:650; }
+.event-filter-heading { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px 12px; }
+.event-query-error { margin-block:12px; }
 .event-feed-state[data-live="true"] { color:var(--cc-accent); }
 .event-feed-state[data-live="true"] svg { animation:skeleton-pulse 1.8s ease-in-out infinite alternate; }
 .event-filter-bar .toolbar { margin:8px 0 0; }

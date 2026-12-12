@@ -109,6 +109,47 @@ test('overview opens scoped events and fits the investigation console at 320px',
   await expect(page.getByRole('button',{name:'Open navigation'})).toBeFocused()
 })
 
+test('event filters validate dates and recover from a failed search on mobile',async({page})=>{
+  await page.setViewportSize({width:320,height:820})
+  await page.goto('/demo')
+  await page.goto('/console/events')
+  const results=page.getByRole('region',{name:'Event results'})
+  const firstRoute=results.locator('.event-route').first()
+  await expect(firstRoute).toBeVisible()
+  const routeText=(await firstRoute.innerText()).trim().replace(/^\S+\s+/,'')
+  await page.getByRole('button',{name:'Pause live updates'}).click()
+  let searches=0
+  let reversedRequests=0
+  await page.route(/\/api\/v1\/events\?/,async route=>{
+    const params=new URL(route.request().url()).searchParams
+    const start=params.get('start'),end=params.get('end')
+    if(start&&end&&start>end)reversedRequests++
+    if(params.get('q')===routeText&&!start&&!end&&++searches===1){
+      await route.fulfill({status:503,json:{detail:'Event service unavailable.'}})
+    }else await route.continue()
+  })
+  const search=page.getByRole('textbox',{name:'Route search'})
+  await search.fill(routeText)
+  await expect(page.getByRole('alert')).toHaveText('Event service unavailable.')
+  await expect(page.getByText('No events match these filters.')).toHaveCount(0)
+  await page.getByRole('button',{name:'Retry event search'}).click()
+  await expect(results.locator('.event-route').first()).toBeVisible()
+  expect(searches).toBe(2)
+
+  await page.getByText('Time range and saved view',{exact:true}).click()
+  await page.getByLabel('From (local)',{exact:true}).fill('2026-02-20T12:00')
+  const end=page.getByLabel('Through (local)',{exact:true})
+  await end.fill('2026-02-19T12:00')
+  await expect(end).toHaveAccessibleDescription('Start time must precede end time.')
+  await expect(results).toHaveCount(0)
+  expect(reversedRequests).toBe(0)
+  await page.getByRole('button',{name:'Reset filters'}).click()
+  await expect(search).toHaveValue('')
+  await expect(end).toHaveValue('')
+  await expect(results.locator('.event-route').first()).toBeVisible()
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+})
+
 test('owner registers an application and receives one-time scoped credentials',async({page})=>{
   await page.goto('/register')
   await page.getByLabel('Name',{exact:true}).fill('Browser analyst')

@@ -57,12 +57,15 @@ function EventTable({rows,arrivals,inspect}:{rows:Event[],arrivals:string[],insp
     <div className="table-wrap event-table" tabIndex={0} role="region" aria-label={t('Event results')}><table><thead>{table.getHeaderGroups().map(group=><tr key={group.id}>{group.headers.map(h=><th scope="col" key={h.id}>{flexRender(h.column.columnDef.header,h.getContext())}</th>)}</tr>)}</thead>
     <tbody>{table.getRowModel().rows.map(row=><tr key={row.id} className={arrivals.includes(row.id)?'event-arrived':undefined}>{row.getVisibleCells().map(c=><td key={c.id}>{flexRender(c.column.columnDef.cell,c.getContext())}</td>)}</tr>)}</tbody></table></div></>
 }
+const defaultEventFilters={app_id:'',q:'',status:'',days:'7',source:'',severity:'',min_duration:'',start:'',end:'',event_type:'',method:'',auth_result:''}
+
 function Events({apps,me}:{apps:App[],me:Me}){
   const t=useText()
 
   const [paramsFromLink,setParamsFromLink]=useSearchParams()
   const requestedDays=paramsFromLink.get('days')||'7'
-  const [filters,set]=useState({app_id:paramsFromLink.get('app')||'',q:'',status:'',days:['1','7','30','90'].includes(requestedDays)?requestedDays:'7',source:'',severity:'',min_duration:'',start:'',end:'',event_type:'',method:'',auth_result:''})
+  const [filters,set]=useState({...defaultEventFilters,app_id:paramsFromLink.get('app')||'',days:['1','7','30','90'].includes(requestedDays)?requestedDays:'7'})
+  const [submittedRoute,setSubmittedRoute]=useState('')
   const [page,setPage]=useState(1)
   const [live,setLive]=useState(true)
   const [detail,setDetail]=useState<Event>()
@@ -82,9 +85,26 @@ function Events({apps,me}:{apps:App[],me:Me}){
   const [viewName,setViewName]=useState('')
   const [notice,setNotice]=useState('')
   const views=useData<{id:string,name:string,filters:Record<string,string|number>}[]>('/event-views',false,!me.demo)
-  const params=new URLSearchParams(Object.fromEntries(Object.entries(filters).filter(([,v])=>v)))
-  for(const key of ['start','end'] as const)if(filters[key])params.set(key,new Date(filters[key]).toISOString())
-  const query=useData<{items:Event[],more:boolean}>('/events?'+params+'&page='+page,live&&!connected?5000:false)
+  const routeText=filters.q.trim()
+  useEffect(()=>{
+    const timer=window.setTimeout(()=>setSubmittedRoute(routeText),250)
+    return ()=>window.clearTimeout(timer)
+  },[routeText])
+  const waiting=routeText!==submittedRoute
+  const start=filters.start?new Date(filters.start):null
+  const end=filters.end?new Date(filters.end):null
+  const invalidTime=[start,end].some(date=>date!==null&&!Number.isFinite(date.getTime()))
+  const timeError=invalidTime
+    ? t('Enter a valid start and end time.')
+    : start&&end&&start>end?t('Start time must precede end time.'):''
+  const canSearch=!timeError&&!waiting
+  const params=new URLSearchParams(Object.entries({...filters,q:submittedRoute,start:'',end:''}).filter(([,value])=>value))
+  if(!timeError){
+    if(start)params.set('start',start.toISOString())
+    if(end)params.set('end',end.toISOString())
+  }
+  const query=useData<{items:Event[],more:boolean}>('/events?'+params+'&page='+page,live&&!connected?5000:false,canSearch)
+  const hasFilters=Object.entries(filters).some(([key,value])=>value!==defaultEventFilters[key as keyof typeof filters])
   const rendered=useRef(new Set<string>())
   const [arrivals,setArrivals]=useState<string[]>([])
   useEffect(()=>{
@@ -108,15 +128,25 @@ function Events({apps,me}:{apps:App[],me:Me}){
     }
     set(next);setPage(1)
   }
-  const change=(k:keyof typeof filters,v:string)=>{set({...filters,[k]:v});setPage(1)}
-  return <><Head title="Event explorer" icon={Activity} description="Search sanitized telemetry and follow recent activity.">{writable(me)&&<button className="btn" onClick={()=>{setResult('');setImporting(true)}}>{t("Import events")}</button>}<button className="btn" onClick={()=>setLive(!live)}>{t(live?'Pause live updates':'Resume live updates')}</button>{!me.demo&&['owner','analyst'].includes(me.role)&&<Action label={t("Export CSV")} submit={()=>download('/exports/events.csv?'+params,'sentinel-events.csv')}/>}</Head><section className="panel event-console">
-    <div className="event-filter-bar"><div className="event-feed-state" role="status" data-live={live&&connected}><Radio size={15} aria-hidden="true"/>{t(live?(connected?'Live stream connected':'Polling every 5 seconds'):'Live updates paused')}</div>
-    <div className="toolbar"><AppSelect optional apps={apps} value={filters.app_id} onChange={v=>change('app_id',v)}/><div className="filter-search"><Search size={15} aria-hidden="true"/><input aria-label={t("Route search")} placeholder={t("Filter by route")} value={filters.q} onChange={e=>change('q',e.target.value)}/></div><input aria-label={t("HTTP status")} placeholder={t("HTTP status")} type="number" value={filters.status} onChange={e=>change('status',e.target.value)}/><select aria-label={t("Severity")} value={filters.severity} onChange={e=>change('severity',e.target.value)}><option value="">{t("All severities")}</option>{['info','medium','high'].map(v=><option key={v} value={v}>{t(v[0].toUpperCase()+v.slice(1))}</option>)}</select><select aria-label={t("Date range")} value={filters.days} onChange={e=>change('days',e.target.value)}>{[1,7,30,90].map(v=><option key={v} value={v}>{t('last_days',{count:v})}</option>)}</select></div></div>
+  const change=(k:keyof typeof filters,v:string)=>{set(current=>({...current,[k]:v}));setPage(1)}
+  function resetFilters(){
+    set(defaultEventFilters);setSubmittedRoute('');setPage(1);setViewId('');setViewName('');setNotice('')
+    setParamsFromLink(current=>{
+      const next=new URLSearchParams(current)
+      next.delete('app');next.delete('days')
+      return next
+    },{replace:true})
+  }
+  return <><Head title="Event explorer" icon={Activity} description="Search sanitized telemetry and follow recent activity.">{writable(me)&&<button className="btn" onClick={()=>{setResult('');setImporting(true)}}>{t("Import events")}</button>}<button className="btn" onClick={()=>setLive(!live)}>{t(live?'Pause live updates':'Resume live updates')}</button>{!me.demo&&['owner','analyst'].includes(me.role)&&<Action label={t("Export CSV")} submit={()=>download('/exports/events.csv?'+params,'sentinel-events.csv')} disabled={!canSearch}/>}</Head><section className="panel event-console">
+    <div className="event-filter-bar"><div className="event-filter-heading"><div className="event-feed-state" role="status" data-live={live&&connected}><Radio size={15} aria-hidden="true"/>{t(live?(connected?'Live stream connected':'Polling every 5 seconds'):'Live updates paused')}</div>
+      <button type="button" className="text-button" onClick={resetFilters} disabled={!hasFilters}>{t('Reset filters')}</button>
+    </div>
+    <div className="toolbar"><AppSelect optional apps={apps} value={filters.app_id} onChange={v=>change('app_id',v)}/><div className="filter-search"><Search size={15} aria-hidden="true"/><input aria-label={t("Route search")} placeholder={t("Filter by route")} value={filters.q} maxLength={100} onChange={e=>change('q',e.target.value)}/></div><input aria-label={t("HTTP status")} placeholder={t("HTTP status")} type="number" value={filters.status} onChange={e=>change('status',e.target.value)}/><select aria-label={t("Severity")} value={filters.severity} onChange={e=>change('severity',e.target.value)}><option value="">{t("All severities")}</option>{['info','medium','high'].map(v=><option key={v} value={v}>{t(v[0].toUpperCase()+v.slice(1))}</option>)}</select><select aria-label={t("Date range")} value={filters.days} onChange={e=>change('days',e.target.value)}>{[1,7,30,90].map(v=><option key={v} value={v}>{t('last_days',{count:v})}</option>)}</select></div></div>
     <details className="more-filters"><summary>{t("Time range and saved view")}</summary><div className="toolbar">
       <input aria-label={t("Source identifier")} placeholder={t("Pseudonymous source ID")} value={filters.source} onChange={e=>change('source',e.target.value)}/>
       <input aria-label={t("Minimum duration")} placeholder={t("Minimum duration (ms)")} type="number" min={0} value={filters.min_duration} onChange={e=>change('min_duration',e.target.value)}/>
-      <label>{t("From (local)")}<input type="datetime-local" value={filters.start} onChange={e=>change('start',e.target.value)}/></label>
-      <label>{t("Through (local)")}<input type="datetime-local" value={filters.end} onChange={e=>change('end',e.target.value)}/></label>
+      <label>{t("From (local)")}<input type="datetime-local" value={filters.start} aria-invalid={!!timeError} aria-describedby={timeError?'event-time-error':undefined} onChange={e=>change('start',e.target.value)}/></label>
+      <label>{t("Through (local)")}<input type="datetime-local" value={filters.end} aria-invalid={!!timeError} aria-describedby={timeError?'event-time-error':undefined} onChange={e=>change('end',e.target.value)}/></label>
       <label>{t("Event type")}<SelectType value={filters.event_type} change={v=>change('event_type',v)}/></label>
       <button className="btn" onClick={()=>{const value=JSON.stringify(filters);localStorage.setItem(storageKey,value);setSaved(value)}}>{t("Save current filters")}</button>
       <button className="btn" disabled={!saved} onClick={()=>{try{applySaved(JSON.parse(saved))}catch{setSaved('')}}}>{t("Restore saved filters")}</button>
@@ -126,7 +156,7 @@ function Events({apps,me}:{apps:App[],me:Me}){
     {!me.demo&&<div className="saved-views"><Action label={t("Save named view")} submit={async()=>{
       const savedView=await api<{id:string}>('/event-views','PUT',{name:viewName,filters:Object.fromEntries(params)})
       setViewId(savedView.id);setNotice('View saved')
-    }}><label>{t("View name")}<input value={viewName} onChange={e=>setViewName(e.target.value)} maxLength={80} required/></label></Action>
+    }} disabled={!canSearch}><label>{t("View name")}<input value={viewName} onChange={e=>setViewName(e.target.value)} maxLength={80} required/></label></Action>
     <label>{t("Workspace views")}<select value={viewId} onChange={e=>{
       setViewId(e.target.value)
       const chosen=views.data?.find(v=>v.id===e.target.value)
@@ -135,8 +165,12 @@ function Events({apps,me}:{apps:App[],me:Me}){
     {viewId&&<Action label={t("Delete selected view")} submit={async()=>{await api('/event-views/'+viewId,'DELETE');setViewId('');setNotice('View deleted')}}/>}
     {notice&&<small role="status">{t(notice)}</small>}</div>}
     </details>
-    <Alert text={query.error?.message}/>{query.isPending?<Skeleton rows={5}/>:query.data?.items.length?<EventTable rows={query.data.items} arrivals={arrivals} inspect={setDetail}/>:<Empty text={t("No events match these filters.")}/>}
-    <div className="toolbar"><button className="btn" disabled={page<=1} onClick={()=>setPage(page-1)}>{t("Previous")}</button><span>{t("Page")+" "}{page}</span><button className="btn" disabled={!query.data?.more} onClick={()=>setPage(page+1)}>{t("Next")}</button></div></section>
+    {timeError?<p className="notice error" id="event-time-error" role="alert">{timeError}</p>
+      :waiting||query.isPending?<Skeleton rows={5}/>
+      :query.isError?<div className="event-query-error"><Alert text={query.error.message}/><button type="button" className="btn" disabled={query.isFetching} onClick={()=>void query.refetch()}>{t('Retry event search')}</button></div>
+      :query.data?.items.length?<EventTable rows={query.data.items} arrivals={arrivals} inspect={setDetail}/>
+      :<Empty text={t("No events match these filters.")}/>}
+    {!timeError&&<div className="toolbar"><button className="btn" disabled={page<=1||waiting} onClick={()=>setPage(page-1)}>{t("Previous")}</button><span>{t("Page")+" "}{page}</span><button className="btn" disabled={!query.data?.more||waiting||query.isError} onClick={()=>setPage(page+1)}>{t("Next")}</button></div>}</section>
     {importing&&<Modal title={t("Import structured events")} close={()=>setImporting(false)}>
       <p>{t("Import up to 200 sanitized events in CSV or JSON using the ingestion fields.")}</p>
       <Action label={t("Import file")} submit={async f=>{

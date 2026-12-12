@@ -6,7 +6,7 @@ A lightweight security operations console for local application telemetry. Regis
 
 ## What you can do
 
-- Stream and filter application events, save named views, inspect an event timeline, and export scoped data.
+- Stream and filter application events, save named views, inspect an event timeline, and export scoped data. The event explorer validates date ranges and lets you retry a failed search or reset its filters.
 - Investigate rule and model alerts, assign analysts, preserve incident evidence, and export PDF or CSV reports.
 - Import versioned datasets, train models in ML Studio, inspect errors, approve or roll back a version, and monitor drift.
 - Manage workspace members, ingestion keys, sessions, notification quiet hours, and scheduled retention. The console supports English and French.
