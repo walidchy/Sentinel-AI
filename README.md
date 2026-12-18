@@ -4,6 +4,8 @@ A lightweight security operations console for local application telemetry. Regis
 
 ![Sentinel AI dashboard with event volume, alert severity and recent investigations from the synthetic demo](sentinel-ai.png)
 
+[Install on Windows](#install-on-windows) · [Start the demo](#daily-startup) · [Integration examples](docs/INTEGRATION.md) · [Run checks](#verify-locally)
+
 ## What you can do
 
 - Stream and filter application events, save named views, inspect an event timeline, and export scoped data. The event explorer validates date ranges and lets you retry a failed search or reset its filters.
@@ -53,14 +55,16 @@ Have Git, Python 3.13 with the Windows `py` launcher, Node.js 22.12+ with npm, a
 ```powershell
 git clone https://github.com/walidchy/Sentinel-AI.git
 cd Sentinel-AI
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup.ps1 -LocalPostgres -SeedDemo -NetworkBenchmark
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup.ps1 -LocalPostgres -SeedDemo
 ```
 
-The one-time setup installs dependencies, provisions private workspace and demo databases, and seeds the 51,000-event synthetic workspace with signed models. `-NetworkBenchmark` adds the public UNSW study and can be omitted.
+The one-time setup installs dependencies, provisions private workspace and demo databases, and seeds the 51,000-event synthetic workspace with signed models. The public UNSW study is optional. Add `-NetworkBenchmark` to the setup command only if you want the additional download and training. See [the dataset guide](docs/ML.md).
 
 ### Daily startup
 
 Double-click [Start-SentinelAI.bat](Start-SentinelAI.bat) and choose **Explore demo**. The launcher checks the local services, loads existing models, and opens the browser at `http://127.0.0.1:5173`. Press **Ctrl+C** in the launcher window to stop the services it started.
+
+For the first walkthrough, open an alert in the seeded workspace, inspect its supporting events and open the incident report. You can do this without connecting a real application. To confirm startup from a terminal, run `.\Start-SentinelAI.bat --smoke` from the repository root.
 
 | Service | Default |
 | --- | --- |
@@ -68,7 +72,7 @@ Double-click [Start-SentinelAI.bat](Start-SentinelAI.bat) and choose **Explore d
 | API reference | `http://127.0.0.1:8000/api/v1/docs` |
 | Private PostgreSQL | `127.0.0.1:55432` |
 
-For an occupied port, choose a free `FRONTEND_PORT` or `BACKEND_PORT` in the private `.env`. Use `Start-SentinelAI.bat --smoke` to check startup and exit.
+For an occupied port, choose a free `FRONTEND_PORT` or `BACKEND_PORT` in the private `.env`.
 
 ### Connect an application
 
