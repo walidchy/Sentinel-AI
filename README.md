@@ -84,6 +84,12 @@ For an occupied port, choose a free `FRONTEND_PORT` or `BACKEND_PORT` in the pri
 
 Create a workspace, register an application, and copy its scoped credential into that application’s private configuration. The onboarding dialog can send a benign test event. Send structured metadata to `POST /api/v1/ingest/events` using stable event IDs and route templates. [Laravel, Express, and FastAPI examples](docs/INTEGRATION.md)
 
+## Check the local endpoints
+
+The default ports in [the environment template](.env.example) are `5173` for the interface and `8000` for the API. After changing ports, restart the launcher and use the printed address. Use synthetic telemetry for the first investigation and keep real authorization headers out of event payloads.
+
+[Model comparison](https://walidchyboub.com/projects/sentinel-ai/#screen/5)
+
 ## Verify locally
 
 ```powershell
