@@ -20,3 +20,13 @@ logs/
 coverage/
 *.joblib
 *.log
+
+*.pem
+*.key
+*.p12
+*.dump
+*.sqlite-wal
+*.sqlite-shm
+.coverage
+htmlcov/
+blob-report/
