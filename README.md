@@ -6,6 +6,12 @@ A lightweight security operations console for local application telemetry. Regis
 
 [Install on Windows](#install-on-windows) · [Start the demo](#daily-startup) · [Integration examples](docs/INTEGRATION.md) · [Run checks](#verify-locally)
 
+## Follow a detection
+
+Start with a synthetic event and open its alert. Compare the detection evidence with the incident timeline before looking at aggregate model scores. Keep training and evaluation data separate.
+
+![Timeline of a synthetic incident](docs/screenshots/incident-timeline.png)
+
 ## What you can do
 
 - Stream and filter application events, save named views, inspect an event timeline, and export scoped data. The event explorer validates date ranges and lets you retry a failed search or reset its filters.
