@@ -31,7 +31,8 @@ test('demo renders stored telemetry and model evaluation, including on mobile',a
     }
     const cards={applications:'.app-card',incidents:'.case-file',datasets:'.dataset-card'}[slug]
     if(cards)await expect(page.locator(cards).first()).toBeVisible()
-    if(slug==='applications')await expect(page.locator('.app-card .spark')).toHaveCount(3)
+    // The small sample fits into one day, which draws no line.
+    if(slug==='applications'&&sample==='51,000')await expect(page.locator('.app-card .spark')).toHaveCount(3)
     if(slug==='events')await expect(page.getByRole('img',{name:/matching events over time/})).toBeVisible()
     if(slug==='alerts')await expect(page.getByRole('region',{name:'Alert timeline'})).toContainText('Waiting for review')
     if(slug==='studio')await expect(page.getByRole('heading',{name:'Active model health'})).toBeVisible()
