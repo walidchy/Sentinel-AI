@@ -1,0 +1,15 @@
+/* The opening: once per session, and never longer than the page needs. */
+body { margin: 0; background: #070d0f; }
+[data-theme="light"] body { background: #eff4f3; }
+.opening { position: fixed; z-index: 100; inset: 0; display: grid; place-items: center; background: #070d0f; transition: opacity 0.35s, visibility 0.35s; }
+[data-theme="light"] .opening { background: #eff4f3; }
+[data-opened] .opening { opacity: 0; visibility: hidden; }
+.opening svg { width: 92px; overflow: visible; animation: opening-rise 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.2) both; }
+.opening-shield { fill: #4fe3b5; }
+.opening-face { fill: #07201b; }
+.opening-hand { fill: #4fe3b5; transform-origin: 24px 24.6px; animation: opening-turn 0.9s cubic-bezier(0.5, 0, 0.2, 1) both; }
+.opening-alert { fill: #f4b860; transform-origin: 19.3px 31.56px; animation: opening-alert 0.3s 0.62s ease-out both; }
+@keyframes opening-rise { from { opacity: 0; transform: translateY(10px) scale(0.92); } }
+@keyframes opening-turn { from { transform: rotate(-360deg); } }
+@keyframes opening-alert { from { transform: scale(0); } }
+@media (prefers-reduced-motion: reduce) { .opening * { animation: none; } }

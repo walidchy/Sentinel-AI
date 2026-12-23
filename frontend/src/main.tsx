@@ -9,10 +9,12 @@ import {LockKeyhole} from 'lucide-react'
 import {api,ApiError,useData} from './api'
 import type {Me} from './ui'
 import Landing from './Landing'
+import {QuietWatch} from './Watch'
 import './base.css'
 
 const Shell=lazy(()=>import('./ConsoleShell'))
 const Pages=lazy(()=>import('./Pages'))
+const Docs=lazy(()=>import('./Docs'))
 const client=new QueryClient()
 const consolePages=new Set(['overview','applications','events','alerts','incidents','rules','sources','datasets','features','studio','comparison','models','reports','notifications','jobs','audit','settings'])
 type LoginForm={email:string,password:string,name?:string,workspace?:string,recovery_code?:string}
@@ -41,7 +43,7 @@ function Identity({mode}:{mode:'login'|'register'|'recover'}){
       else nav('/console/overview')
     }catch(e){setError((e as Error).message)}
   })
-  return <main className={identityClass()} lang={currentLanguage()}><Link className="identity-logo" to="/"><img src="/sentinel.svg" alt=""/>Sentinel <b>AI</b></Link><section className="identity-card">
+  return <main className={identityClass()} lang={currentLanguage()}><Link className="identity-logo" to="/"><img src="/sentinel.svg" alt=""/><span>Sentinel <b>AI</b></span></Link><QuietWatch/><section className="identity-card">
     <div className="identity-header"><LockKeyhole size={25}/><button type="button" className="locale-switch" onClick={()=>persistLanguage(currentLanguage()==='fr'?'en':'fr')}>{currentLanguage()==='fr'?'EN':'FR'}</button></div><h1>{t(code?'Save your recovery code':title)}</h1>
     {code?<><p>{t("Store this code somewhere private. Use it to recover your account.")}</p><output className="recovery-code">{code}</output><Link className="entry-button" to={mode==='recover'?'/login':'/console/overview'}>{t("Continue")}</Link></>:
       <form onSubmit={submit}>
@@ -65,12 +67,22 @@ function Demo(){
 
 function Loading(){
   const t=useText()
-return <div className="loading" role="status"><img src="/sentinel.svg" alt=""/> {" "+t("Loading Sentinel AI")}</div>}
+  return <div className="loading" role="status"><QuietWatch/><span>{t("Loading Sentinel AI")}</span></div>
+}
+
+const problems:Record<number,[string,string]>={
+  401:['Sign in to continue','Your session has ended or this page needs an account.'],
+  403:['Access restricted','Your role in this workspace doesn’t include this page.'],
+  404:['Page not found','The watch covers every hour of the day, but nothing was ever observed at this address.'],
+  500:['Something went wrong','The page stopped while it was being drawn. Your data is safe.'],
+  503:['Maintenance mode','The database is not answering. Sentinel AI will be back shortly.'],
+}
 function Problem({status,retry,message}:{status?:number,retry?:()=>void,message?:string}){
   const t=useText()
-
-  const title=({401:'Sign in to continue',403:'Access restricted',404:'Page not found',500:'Something went wrong',503:'Maintenance mode'} as Record<number,string>)[status||0] || (navigator.onLine?'Connection interrupted':'You’re offline')
-  return <main className={identityClass()} lang={currentLanguage()}><section className="identity-card problem-card"><img src="/sentinel.svg" alt=""/>{status&&<small>HTTP {status}</small>}<h1>{t(title)}</h1>{message&&<p role="alert">{t(message)}</p>}<div className="problem-actions">{retry&&status!==401&&<button className="entry-button" onClick={retry}>{t("Try again")}</button>}{status===401&&<Link className="entry-button" to="/login">{t("Sign in")}</Link>}<Link to="/">{t("Back to Sentinel AI")}</Link></div></section></main>
+  const [title,help]=problems[status||0]??(navigator.onLine?['Connection interrupted','The API did not answer. It may still be starting.']:['You’re offline','Reconnect to continue where you left off.'])
+  return <main className={identityClass()+' problem'} lang={currentLanguage()}><Link className="identity-logo" to="/"><img src="/sentinel.svg" alt=""/><span>Sentinel <b>AI</b></span></Link>
+    <section><QuietWatch value={status?String(status):'—'} note="HTTP"/><div><h1>{t(title)}</h1><p>{t(help)}</p>{message&&message!==title&&<p role="alert" className="problem-detail">{t(message)}</p>}
+      <div className="problem-actions">{retry&&status!==401&&<button className="entry-button" onClick={retry}>{t("Try again")}</button>}{status===401&&<Link className="entry-button" to="/login">{t("Sign in")}</Link>}{status===404&&<Link className="entry-button" to="/demo">{t("Explore demo")}</Link>}<Link to="/">{t("Back to Sentinel AI")}</Link></div></div></section></main>
 }
 class ConsoleFailure extends Component<{children:ReactNode},{failed:boolean}>{
   state={failed:false}
@@ -96,12 +108,6 @@ function Console(){
   return <Shell me={member} onLogout={()=>void logout()}><Suspense fallback={<Loading/>}><Pages key={page} page={page} me={member}/></Suspense></Shell>
 }
 
-function Docs(){
-  const t=useText()
-
-  return <main className={identityClass()} lang={currentLanguage()}><Link to="/" className="identity-logo"><img src="/sentinel.svg" alt=""/>Sentinel AI</Link><article className="identity-card"><h1>{t("Integration documentation")}</h1><p>{t("Register an application to issue a scoped key. Send structured application telemetry using HTTPS in production. Use the API schema for accepted event fields and limits.")}</p><a className="entry-button" href="/api/v1/docs">{t("Open API reference")}</a><p>{t("Use the demo workspace to inspect synthetic examples and measured model results.")}</p><Link to="/demo">{t("Explore demo")}</Link></article></main>
-}
-
 createRoot(document.getElementById('root')!).render(<QueryClientProvider client={client}><BrowserRouter><Suspense fallback={<Loading/>}><Routes>
   <Route path="/" element={<Landing/>}/>
   <Route path="/demo" element={<Demo/>}/>
@@ -113,3 +119,4 @@ createRoot(document.getElementById('root')!).render(<QueryClientProvider client=
   <Route path="/console/:page" element={<ConsoleFailure><Console/></ConsoleFailure>}/>
   <Route path="*" element={<Problem status={404}/>}/>
 </Routes></Suspense></BrowserRouter></QueryClientProvider>)
+void document.fonts.ready.then(()=>window.dispatchEvent(new Event('sentinel-ready')))

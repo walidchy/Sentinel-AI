@@ -1,0 +1,22 @@
+{
+  "name": "Sentinel AI",
+  "short_name": "Sentinel",
+  "description": "Application security, hour by hour.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#070d0f",
+  "theme_color": "#070d0f",
+  "icons": [
+    {
+      "src": "/sentinel.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
