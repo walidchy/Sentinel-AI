@@ -18,7 +18,7 @@ Each numbered item maps to the source specification. Partial means the core capa
 | 2 | Hardware | Partial | CPU-only, bounded ingestion and data limits. Single in-process training worker. |
 | 3 | Technology | Partial | React, Vite, Tailwind, React Router, TanStack Query and Table, Radix, Recharts, React Hook Form, Zod, FastAPI, SQLAlchemy, Alembic and PostgreSQL. Verify remaining tooling requirements against the original brief. |
 | 4 | Architecture | Partial | Modular monolith with separate identity, monitoring, evaluation, normalization and operations code. Some operations share the API module. |
-| 5 | Public website | Partial | Bilingual public product page with an animated event-processing diagram, interactive synthetic stream, integrations and links into the rendered console. Extended public documentation remains open. |
+| 5 | Public website | Partial | Bilingual public product page with a 24-hour watch of a stored synthetic week, an interactive synthetic stream, measured results, integration code and views of the rendered console. A documentation page lists the event fields, limits and responses. |
 | 6 | Visual identity | Completed and verified | Original mark, theme tokens and light and dark modes. |
 | 7 | Authentication and roles | Partial | Registration, sign-in, recovery codes, password changes, scoped roles, session listing and bulk revocation. TOTP and email verification remain production work. |
 | 8 | Applications | Partial | Registration, editing, archive and restore, scoped credential lifecycle, telemetry health and onboarding smoke event. Per-app role grants remain open. |
@@ -36,7 +36,7 @@ Each numbered item maps to the source specification. Partial means the core capa
 | 20 | Explainability | Partial | Rule thresholds, model versions, observed and expected features, tree paths and global importance. SHAP remains deferred. |
 | 21 | Model registry | Partial | Signed artifacts, owner approval, activation and rollback. Dataset lineage, features, parameters and evaluation are inspectable. Independent approver separation and an editable model draft stage remain open. |
 | 22 | Model monitoring | Partial | Active-model health with distinct sampled windows, inference time, feature shift and flag-rate warnings. Calibration and label-based degradation estimates remain open. |
-| 23 | Dashboard | Partial | Hourly and daily backed event volume, operations metrics, alert and incident queues and application filters. Additional production drilldowns remain open. |
+| 23 | Dashboard | Partial | Hourly and daily backed event volume, a 24-hour watch, a heat map of failed responses, the routes with most failures, operations metrics, alert and incident queues and application filters. Additional production drilldowns remain open. |
 | 24 | Alerts | Partial | Evidence, status, feedback, analyst assignment, compound predicate results, bulk acknowledgment and audit trails. Broader correlation remains open. |
 | 25 | Incidents | Completed and verified | Scoped incident lifecycle, analyst assignment, time bounds, affected applications, resolution notes, linked alerts and retained evidence snapshots with export and owner release. |
 | 26 | Source activity | Partial | Pseudonymous counts and first and last observed time. Source incident and alert pivots remain open. |
@@ -48,7 +48,7 @@ Each numbered item maps to the source specification. Partial means the core capa
 | 32 | Administration | Partial | Owner administration for membership, workspace naming and switching, session revocation, alerts policy, retention, credential management and audit. Platform-wide administration remains open. |
 | 33 | CRUD experience | Partial | Forms, named saved views, selectable event columns, responsive tables, details and timeline. Cross-module saved views and richer editing controls remain open. |
 | 34 | Command palette | Completed and verified | Keyboard navigation, permission-scoped global search, quick incident and application creation, and appearance switching. |
-| 35 | Motion | Partial | Animated brand, startup indicator, event processing diagram, streamed event highlights, training stages, data skeletons, drawer transitions and action feedback with reduced motion. Additional requested motion across workflows remains open. |
+| 35 | Motion | Partial | Opening mark, startup indicator, the sweep of the watch, streamed event highlights, training stages, data skeletons, drawer transitions and action feedback with reduced motion. Additional requested motion across workflows remains open. |
 | 36 | Errors | Partial | Responsive branded 401, 403, 404, 500, 503 and offline states and localized endpoint errors. Coverage of every requested status and recovery action remains open. |
 | 37 | Responsive and accessible | Partial | Verified responsive English and French workflows, accessible navigation, labeled forms and localized report controls. Historical model narratives and analyst notes retain their source language. A formal accessibility audit remains open. |
 | 38 | Database | Completed and verified | Dedicated PostgreSQL databases, relational tenancy, constraints, migrations and private artifact metadata. |

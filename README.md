@@ -1,25 +1,32 @@
 # Sentinel AI
 
-A lightweight security operations console for local application telemetry. Register an application, investigate sanitized events and explainable detections, and document the outcome in an incident report. Sentinel AI runs its training and inference on the host CPU.
+Application security, hour by hour. Sentinel AI reads the events of your applications, shows when they fail and explains every alert with the measurements behind it. Training and inference run on the host CPU.
 
-![Sentinel AI dashboard with event volume, alert severity and recent investigations from the synthetic demo](sentinel-ai.png)
+![Security overview: a 24-hour watch with the events, failed responses and alerts of a synthetic week](sentinel-ai.png)
+
+The watch collects a period on one clock. Each block is an hour of the day, its amber tip the failed responses, and every dot an alert at the minute in which it was first observed.
 
 [Install on Windows](#install-on-windows) · [Start the demo](#daily-startup) · [Integration examples](docs/INTEGRATION.md) · [Run checks](#verify-locally)
 
 ## Follow a detection
 
-Start with a synthetic event and open its alert. Compare the detection evidence with the incident timeline before looking at aggregate model scores. Keep training and evaluation data separate.
+Start with a synthetic event and open its alert. Each measurement is drawn against the usual range of the same application, so the reason for the alert is visible before any model score. Then follow the case from its first signal to a recorded conclusion.
 
-![Timeline of a synthetic incident](docs/screenshots/incident-timeline.png)
+| Alert evidence | Alert timeline |
+| --- | --- |
+| ![Three measurements of an alert outside their usual range](docs/screenshots/explainable-ai.png) | ![Alerts by detection, application and time](docs/screenshots/alerts.png) |
+| **Case files** | **Model comparison** |
+| ![Incidents with their progress and assigned analyst](docs/screenshots/incidents.png) | ![Experiments by F1 score and false-positive rate](docs/screenshots/model-comparison.png) |
 
 ## What you can do
 
-- Stream and filter application events, save named views, inspect an event timeline, and export scoped data. The event explorer validates date ranges and lets you retry a failed search or reset its filters.
+- See when events arrive and fail: a 24-hour watch, a day-by-hour heat map and the routes under pressure.
+- Stream and filter application events, save named views, inspect an event timeline, and export scoped data. A histogram follows every filter, and one click on a bar narrows the search to that hour.
 - Investigate rule and model alerts, assign analysts, preserve incident evidence, and export PDF or CSV reports.
 - Import versioned datasets, train models in ML Studio, inspect errors, approve or roll back a version, and monitor drift.
 - Manage workspace members, ingestion keys, sessions, notification quiet hours, and scheduled retention. The console supports English and French.
 
-[Mobile dashboard](docs/screenshots/mobile-dashboard.png) · [Live monitoring](docs/screenshots/live-event-explorer.png) · [Model comparison](docs/screenshots/model-comparison.png) · [Incident investigation](docs/screenshots/incident-timeline.png) · [Administration](docs/screenshots/retention-settings.png)
+[Public site](docs/screenshots/public-homepage.png) · [Live monitoring](docs/screenshots/live-event-explorer.png) · [Incident investigation](docs/screenshots/incident-timeline.png) · [Mobile dashboard](docs/screenshots/mobile-dashboard.png) · [Administration](docs/screenshots/retention-settings.png)
 
 On phones, **Open navigation** moves keyboard focus into the menu. Press **Escape** to return to the trigger. Following a page link or switching to a wider viewport moves focus to the console content.
 
