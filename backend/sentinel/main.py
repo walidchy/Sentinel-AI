@@ -659,6 +659,66 @@ def summaries(c, app_id, days):
     }
 
 
+def activity(c, app_id, days):
+    """Hourly, per-route and per-application counts behind the overview charts."""
+    sub = event_query(c, app_id, days).subquery()
+    failed = func.sum(
+        ((sub.c.status >= 400) | (sub.c.auth_result == "failure")).cast(Integer)
+    )
+    hour = func.substr(sub.c.timestamp, 1, 13).label("utc_hour")
+    hours = c.db.execute(
+        select(hour, func.count(), failed).group_by("utc_hour").order_by("utc_hour")
+    )
+    routes = c.db.execute(
+        select(sub.c.route, func.count(), failed, func.avg(sub.c.duration_ms))
+        .group_by(sub.c.route)
+        .order_by(failed.desc(), func.count().desc(), sub.c.route)
+        .limit(6)
+    )
+    day = func.substr(sub.c.timestamp, 1, 10).label("utc_day")
+    by_app = c.db.execute(
+        select(sub.c.app_id, day, func.count())
+        .group_by(sub.c.app_id, "utc_day")
+        .order_by(sub.c.app_id, "utc_day")
+    )
+    criteria = [
+        Record.workspace == c.ws.id,
+        Record.kind == "alerts",
+        Record.created >= since(days),
+    ]
+    if app_id:
+        criteria.append(Record.app_id == app_id)
+    flagged = c.db.scalars(
+        select(Record).where(*criteria).order_by(Record.created.desc()).limit(200)
+    )
+    return {
+        # A month of hours is the longest range that the console draws.
+        "hours": [
+            {"time": moment, "count": count, "failed": bad or 0}
+            for moment, count, bad in hours
+        ]
+        if days <= 31
+        else [],
+        "routes": [
+            {"route": route, "count": count, "failed": bad or 0, "mean_ms": mean or 0}
+            for route, count, bad, mean in routes
+        ],
+        "app_volume": [
+            {"app_id": owner, "time": moment, "count": count}
+            for owner, moment, count in by_app
+        ],
+        "flagged": [
+            {
+                "id": item.id,
+                "name": item.name,
+                "severity": item.data.get("severity"),
+                "observed": item.data.get("first_observed") or item.created,
+            }
+            for item in flagged
+        ],
+    }
+
+
 @app.get(PREFIX + "/overview")
 def overview(
     app_id: str | None = None, days: int = Query(7, ge=1, le=366), c=Depends(context)
@@ -666,6 +726,7 @@ def overview(
     apps = applications(c)
     return {
         **summaries(c, app_id, days),
+        **activity(c, app_id, days),
         "applications": sum(not a["archived"] for a in apps),
         "apps": apps,
         "recent": [

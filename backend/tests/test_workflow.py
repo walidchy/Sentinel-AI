@@ -493,3 +493,62 @@ def test_network_threshold_obeys_validation_budget_and_score_ties(environment):
     assert threshold == 0.95
     assert (scores >= threshold).tolist() == [True, False, False, False, False, False]
     assert validation_threshold(scores, truth, 0.35) == 0.72
+
+
+def test_overview_counts_activity_by_hour_route_and_application(environment):
+    client = environment
+    registration = {
+        "name": "Owner",
+        "email": "activity@example.test",
+        "password": "a long owner password",
+        "workspace": "Activity",
+    }
+    assert client.post("/api/v1/auth/register", json=registration).status_code == 201
+    app = client.post(
+        "/api/v1/applications", json={"name": "Shop", "framework": "Express"}
+    ).json()
+    hour = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    batch = [
+        {
+            "event_id": f"activity-{i}",
+            "event_type": "http",
+            "route": route,
+            "status": status,
+            "duration_ms": 40,
+            "timestamp": (hour - timedelta(hours=back, minutes=-i)).isoformat(),
+        }
+        for i, (route, status, back) in enumerate(
+            [
+                ("/orders", 200, 3),
+                ("/orders", 500, 3),
+                ("/orders", 404, 2),
+                ("/search", 200, 2),
+            ]
+        )
+    ]
+    response = client.post(
+        "/api/v1/ingest/events",
+        json={"events": batch},
+        headers={"Authorization": "Bearer " + app["credential"]},
+    )
+    assert response.json()["accepted"] == 4
+
+    overview = client.get("/api/v1/overview?days=7").json()
+    assert [(row["count"], row["failed"]) for row in overview["hours"]] == [
+        (2, 1),
+        (2, 1),
+    ]
+    assert overview["hours"][0]["time"] == (hour - timedelta(hours=3)).strftime(
+        "%Y-%m-%dT%H"
+    )
+    assert [
+        (row["route"], row["count"], row["failed"]) for row in overview["routes"]
+    ] == [("/orders", 3, 2), ("/search", 1, 0)]
+    assert {row["app_id"] for row in overview["app_volume"]} == {app["id"]}
+    assert sum(row["count"] for row in overview["app_volume"]) == 4
+    # Half of the first window failed, so the default error-ratio rule raised it.
+    assert [(row["name"], row["severity"]) for row in overview["flagged"]] == [
+        ("Elevated server error ratio", "medium")
+    ]
+    assert overview["flagged"][0]["observed"][:13] == overview["hours"][0]["time"]
+    assert client.get("/api/v1/overview?days=90").json()["hours"] == []
