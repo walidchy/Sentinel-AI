@@ -1,0 +1,19 @@
+@import "@fontsource-variable/ibm-plex-sans/index.css";
+@import "@fontsource/ibm-plex-mono/latin-400.css";
+@import "@fontsource/ibm-plex-mono/latin-500.css";
+@import "@fontsource/ibm-plex-mono/latin-600.css";
+
+/* The night watch: petrol black, a phosphor green for what works and amber for what fails. */
+html,.console-root,.detail-sheet,.sl-home,.identity {
+  --cc-bg:#070d0f; --cc-sidebar:#0a1214; --cc-panel:#0e181b; --cc-card:#16262a;
+  --cc-border:#1f3338; --cc-field:#3f6168; --cc-fg:#ecf6f4; --cc-muted:#9fb6b6;
+  --cc-accent:#4fe3b5; --cc-active:#0f2e2a; --cc-error:#ff8f94; --cc-warn:#f4b860;
+  --cc-info:#8fbcff; --cc-ok:#6ee7a8; --cc-on-accent:#04211a; --cc-topbar:62px;
+  --font:"IBM Plex Sans Variable","Segoe UI",system-ui,sans-serif; --mono:"IBM Plex Mono",Consolas,monospace;
+}
+html[data-theme=light],.console-root.console-light,body:has(.console-light) .detail-sheet,.sl-home.sl-light,.identity.identity-light {
+  --cc-bg:#eff4f3; --cc-sidebar:#f9fbfb; --cc-panel:#fff; --cc-card:#e5eeec;
+  --cc-border:#cfdedb; --cc-field:#6f8b87; --cc-fg:#0d2524; --cc-muted:#47605e;
+  --cc-accent:#00705b; --cc-active:#d7efe8; --cc-error:#a8233a; --cc-warn:#8a5608;
+  --cc-info:#2a56a5; --cc-ok:#176a43; --cc-on-accent:#fff; color-scheme:light;
+}

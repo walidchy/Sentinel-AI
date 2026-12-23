@@ -3,17 +3,14 @@ import {useRef,useState,type ReactNode,type FormEvent} from 'react'
 import {useQueryClient} from '@tanstack/react-query'
 import * as Dialog from '@radix-ui/react-dialog'
 import {Check,Inbox,X,type LucideIcon} from 'lucide-react'
+import {num,pretty,str} from './format'
+
+export {num,obj,pct,pretty,str,time} from './format'
 
 export type App={id:string,name:string,framework:string,environment:string,description:string,count:number,last_seen:string|null,health?:string,credential_active:boolean,archived:boolean}
 export type Me={user_id:string,name:string,workspace:string,workspace_id:string,role:string,demo:boolean,retention:number}
 export type Entry={id:string,name:string,status:string,created:string,app_id:string,data:Record<string,unknown>}
 export type Event={id:string,timestamp:string,event_type:string,route:string,method:string,status:number,duration_ms:number,source:string,severity:string}
-export const str=(v:unknown)=>String(v??'')
-export const pretty=(v:unknown)=>str(v).replace(/_/g,' ').replace(/^./,c=>c.toUpperCase())
-export const pct=(v:unknown)=>typeof v==='number'?v.toLocaleString(currentLanguage(),{style:'percent',minimumFractionDigits:1,maximumFractionDigits:1}):'—'
-export const num=(v:unknown)=>typeof v==='number'?v.toLocaleString(currentLanguage(),{maximumFractionDigits:4}):'—'
-export const time=(v:unknown)=>typeof v==='string'?new Date(v).toLocaleString(currentLanguage()):'—'
-export const obj=(v:unknown)=>v&&typeof v==='object'?v as Record<string,unknown>:{}
 export const writable=(m:Me)=>!m.demo&&['owner','analyst'].includes(m.role)
 export const chartTooltip={backgroundColor:'var(--cc-panel)',borderColor:'var(--cc-field)',color:'var(--cc-fg)',borderRadius:8}
 export function Head({title,description,icon:Icon,children}:{title:string,description?:string,icon?:LucideIcon,children?:ReactNode}){
