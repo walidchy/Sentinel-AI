@@ -500,6 +500,35 @@ def events(params: Annotated[EventFilters, Query()], c=Depends(context)):
     }
 
 
+def failures(source):
+    """Responses with an error status and sign-ins that were refused."""
+    return func.sum(
+        ((source.c.status >= 400) | (source.c.auth_result == "failure")).cast(Integer)
+    )
+
+
+@app.get(PREFIX + "/events/histogram")
+def event_histogram(params: Annotated[EventFilters, Query()], c=Depends(context)):
+    """Counts of the events that a search finds: hourly up to a week, then daily."""
+    sub = matching_events(c, params).subquery()
+    until = params.end or datetime.now(timezone.utc)
+    start = params.start or until - timedelta(days=params.days)
+    hourly = until - start <= timedelta(days=7, minutes=1)
+    moment = func.substr(sub.c.timestamp, 1, 13 if hourly else 10).label("moment")
+    rows = c.db.execute(
+        select(moment, func.count(), failures(sub))
+        .group_by("moment")
+        .order_by("moment")
+    )
+    return {
+        "unit": "hour" if hourly else "day",
+        "items": [
+            {"time": when, "count": count, "failed": bad or 0}
+            for when, count, bad in rows
+        ],
+    }
+
+
 def visible_event(c, ident):
     e = c.db.scalar(
         select(Event)
@@ -662,9 +691,7 @@ def summaries(c, app_id, days):
 def activity(c, app_id, days):
     """Hourly, per-route and per-application counts behind the overview charts."""
     sub = event_query(c, app_id, days).subquery()
-    failed = func.sum(
-        ((sub.c.status >= 400) | (sub.c.auth_result == "failure")).cast(Integer)
-    )
+    failed = failures(sub)
     hour = func.substr(sub.c.timestamp, 1, 13).label("utc_hour")
     hours = c.db.execute(
         select(hour, func.count(), failed).group_by("utc_hour").order_by("utc_hour")

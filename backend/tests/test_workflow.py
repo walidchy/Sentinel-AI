@@ -552,3 +552,15 @@ def test_overview_counts_activity_by_hour_route_and_application(environment):
     ]
     assert overview["flagged"][0]["observed"][:13] == overview["hours"][0]["time"]
     assert client.get("/api/v1/overview?days=90").json()["hours"] == []
+
+    # The histogram answers the same filters as the event search.
+    chart = client.get("/api/v1/events/histogram?days=7").json()
+    assert chart["unit"] == "hour"
+    assert [(row["count"], row["failed"]) for row in chart["items"]] == [(2, 1), (2, 1)]
+    orders = client.get(
+        "/api/v1/events/histogram", params={"q": "/orders", "status": 404}
+    ).json()
+    assert [(row["count"], row["failed"]) for row in orders["items"]] == [(1, 1)]
+    month = client.get("/api/v1/events/histogram?days=30").json()
+    assert month["unit"] == "day"
+    assert sum(row["count"] for row in month["items"]) == 4
