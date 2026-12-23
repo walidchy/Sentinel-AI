@@ -1,10 +1,13 @@
 import {useState} from 'react'
 import {Link} from 'react-router-dom'
-import {Activity, Boxes, CheckCircle2, Clock3, Cpu, FolderOpen, Layers3, Radio, ShieldAlert, type LucideIcon} from 'lucide-react'
+import {Activity, Boxes, CalendarClock, CheckCircle2, Clock3, Cpu, FolderOpen, Layers3, Radio, Route, ShieldAlert, type LucideIcon} from 'lucide-react'
 import {Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis} from 'recharts'
 import {useData} from './api'
 import {currentLanguage, useText} from './i18n'
 import {Alert, AppSelect, Badge, Empty, Skeleton, chartTooltip, num, pct, pretty, time, type App, type Event, type Me} from './ui'
+import HeatMap from './HeatMap'
+import {Spark} from './Signals'
+import Watch, {type Flag, type Hour} from './Watch'
 import './overview.css'
 
 type CaseRecord = {id:string, name:string, status:string, app_id:string|null, created:string, severity:string|null}
@@ -13,6 +16,9 @@ type Stats = {
   resolved_incidents:number, mean_duration_ms:number, apps:App[], recent:(Event & {app_id:string})[],
   volume:{time:string,count:number}[], severity:{name:string|null,count:number}[],
   recent_alerts:CaseRecord[], recent_incidents:CaseRecord[],
+  hours:Hour[], flagged:Flag[],
+  routes:{route:string,count:number,failed:number,mean_ms:number}[],
+  app_volume:{app_id:string,time:string,count:number}[],
 }
 type ActiveModel = {application_id:string, application:string, model_id:string, model:string, monitoring:{warnings?:unknown[],sample_windows?:number}}
 const priority:Record<string,number> = {critical:4, high:3, medium:2, low:1}
@@ -28,19 +34,17 @@ function SectionTitle({icon:Icon,title,to,action='View all'}:{icon:LucideIcon,ti
   </div>
 }
 
-function OverviewMark() {
-  return <div className="ops-mark" aria-hidden="true">
-    <svg viewBox="0 0 490 248" fill="none">
-      <g stroke="currentColor">
-        <circle cx="325" cy="124" r="48"/><circle cx="325" cy="124" r="70"/>
-        <circle cx="325" cy="124" r="96" strokeDasharray="2 6"/><circle cx="325" cy="124" r="119"/>
-        <path d="M325 0v56m0 136v56M175 124h82m136 0h74M237 36l22 22m132 132 22 22m0-176-22 22M259 190l-22 22"/>
-        <path d="M0 161h73l11-12h56l8 12h39l14-14h20m198 46h26l14-14h31M96 53h58l15 15h42"/>
-      </g>
-      <g fill="currentColor"><circle cx="229" cy="124" r="3"/><circle cx="391" cy="190" r="3"/><circle cx="361" cy="63" r="2.5"/><circle cx="140" cy="149" r="2.5"/></g>
-      <image href="/sentinel.svg" x="302" y="98" width="46" height="50"/>
-    </svg>
-  </div>
+function Pressure({routes}:{routes:Stats['routes']}) {
+  const t=useText()
+  const highest=Math.max(1,...routes.map(route=>route.count))
+  return <section className="ops-panel">
+    <SectionTitle icon={Route} title="Routes under pressure"/>
+    {routes.length?<ul className="ops-routes">{routes.map(route=><li key={route.route}>
+      <code>{route.route}</code><strong>{pct(route.failed/Math.max(1,route.count))}</strong>
+      <span className="ops-route-bar" aria-hidden="true" style={{width:100*route.count/highest+'%'}}><i style={{width:100*route.failed/Math.max(1,route.count)+'%'}}/></span>
+      <small>{t('failed_of',{failed:num(route.failed),count:num(route.count)})} · {num(Math.round(route.mean_ms))} ms</small>
+    </li>)}</ul>:<Empty text="Waiting for application events."/>}
+  </section>
 }
 
 function Traffic({data,days,updatedAt}:{data:Stats,days:string,updatedAt:number}) {
@@ -141,12 +145,11 @@ export default function Overview({apps,me}:{apps:App[],me:Me}) {
     {label:'Open incidents',value:data?.incidents,to:'/console/incidents',icon:FolderOpen,tone:'rose'},
     {label:'Applications',value:data?activeApps.length:undefined,to:'/console/applications',icon:Boxes,tone:'blue'},
   ]
+  const period=Number(days)
   return <div className="ops-dashboard">
     <header className="ops-hero">
-      <OverviewMark/>
-      <div className="ops-hero-inner">
+      <div className="ops-hero-copy">
         <div className="ops-eyebrow"><Layers3 size={15} aria-hidden="true"/><span>{me.workspace}</span>
-          {me.demo&&<span className="ops-demo">{t('Synthetic demo workspace')}</span>}
         </div>
         <h1>{t('Security overview')}</h1>
         <p>{t('Application telemetry, detections, and investigations.')}</p>
@@ -157,17 +160,25 @@ export default function Overview({apps,me}:{apps:App[],me:Me}) {
             </select></div>
           {data&&!q.isError&&<span className="ops-updated"><span aria-hidden="true"/>{t('Updated')} <time dateTime={new Date(q.dataUpdatedAt).toISOString()}>{timeLabel(new Date(q.dataUpdatedAt).toISOString())}</time></span>}
         </div>
+        <div className="ops-metrics" aria-busy={q.isPending}>{metrics.map(({label,value,to,icon:Icon,tone})=><Link key={label} to={to} className={'ops-metric ops-'+tone}>
+          <span><Icon size={17} aria-hidden="true"/>{t(label)}</span><strong>{num(value)}</strong>
+        </Link>)}</div>
       </div>
+      <Watch hours={data?.hours??[]} flagged={data?.flagged??[]} caption={t(days==='1'?'24 hours':days==='7'?'7 days':'30 days')}/>
     </header>
     <Alert text={q.error?.message}/>
-    <div className="ops-metrics" aria-busy={q.isPending}>{metrics.map(({label,value,to,icon:Icon,tone})=><Link key={label} to={to} className={'ops-metric ops-'+tone}>
-      <span><Icon size={17} aria-hidden="true"/>{t(label)}</span><strong>{num(value)}</strong>
-    </Link>)}</div>
     {q.isPending&&<div className="ops-panel"><Skeleton rows={5}/></div>}
     {data&&<>
       <div className="ops-main-grid">
         <Traffic data={data} days={days} updatedAt={q.dataUpdatedAt}/>
         <div className="ops-rail"><Severity data={data}/><Models selected={selected}/></div>
+      </div>
+      <div className="ops-main-grid">
+        <section className="ops-panel">
+          <SectionTitle icon={CalendarClock} title="When responses fail" to={eventsPath} action="Event explorer"/>
+          <HeatMap hours={data.hours} flagged={data.flagged} days={period} until={q.dataUpdatedAt}/>
+        </section>
+        <Pressure routes={data.routes}/>
       </div>
       <div className="ops-activity-grid">
         <section className="ops-panel">
@@ -187,6 +198,8 @@ export default function Overview({apps,me}:{apps:App[],me:Me}) {
           <div className="ops-app-icon"><Boxes size={18} aria-hidden="true"/></div>
           <div><Link to={'/console/applications?inspect='+app.id}>{app.name}</Link><small>{app.framework} <span aria-hidden="true">·</span> {t(pretty(app.environment))}</small></div>
           <Badge value={app.health}/>
+          <Spark points={data.app_volume.filter(row=>row.app_id===app.id).map(row=>row.count)}/>
+          <small className="ops-app-count">{t('event_count',{count:num(data.app_volume.reduce((sum,row)=>row.app_id===app.id?sum+row.count:sum,0))})}</small>
         </li>)}</ul>:<div className="ops-ready"><CheckCircle2 size={19} aria-hidden="true"/><p>{t('Register an application to start monitoring.')}</p></div>}
       </section>
     </>}

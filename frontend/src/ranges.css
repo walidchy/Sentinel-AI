@@ -1,0 +1,12 @@
+.range-note { margin:4px 0 0; color:var(--cc-muted); font-size:.84rem; }
+.ranges { display:grid; gap:14px; margin:10px 0 18px; padding:0; list-style:none; }
+.range { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 12px; }
+.range>span { font-size:.9rem; font-weight:550; }
+.range strong { font:600 .9rem var(--mono); }
+.range.outside strong { color:var(--cc-warn); }
+.range>div { grid-column:1/-1; position:relative; height:12px; border-radius:6px; background:var(--cc-card); }
+.range>div>i { position:absolute; inset-block:0; border-radius:6px; background:color-mix(in srgb,var(--cc-accent) 38%,transparent); }
+.range>div>u { position:absolute; inset-block:2px; width:2px; background:var(--cc-accent); }
+.range>div>b { position:absolute; top:50%; width:14px; height:14px; translate:-50% -50%; border:3px solid var(--cc-panel); border-radius:50%; background:var(--cc-ok); }
+.range.outside>div>b { background:var(--cc-warn); }
+.range small { grid-column:1/-1; color:var(--cc-muted); font-size:.78rem; }
