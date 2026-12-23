@@ -2,13 +2,14 @@ import {useText} from './i18n'
 import {useEffect,useRef,useState} from 'react'
 import {flexRender,getCoreRowModel,useReactTable,type ColumnDef,type VisibilityState} from '@tanstack/react-table'
 import {useSearchParams} from 'react-router-dom'
-import {Activity, Boxes, Radio, Search} from 'lucide-react'
+import {Activity, Boxes, Fingerprint, Radio, Search} from 'lucide-react'
 import Overview from './Overview'
 import {api,download,useData,useEventStream} from './api'
-import {Action,Alert,AppSelect,Badge,Empty,Head,Modal,Select,Skeleton,Table,Values,num,time,writable,type App,type Event,type Me} from './ui'
+import {Action,Alert,AppSelect,Badge,Empty,Head,Modal,Select,Skeleton,Table,Values,num,pretty,time,writable,type App,type Event,type Me} from './ui'
 import {Studio,Features} from './Studio'
 import Settings from './Settings'
 import {CredentialSetup,IntegrationSummary} from './Integration'
+import {EventHistogram,Spark} from './Signals'
 import Records,{titles} from './Records'
 
 function Applications({apps,me}:{apps:App[],me:Me}){
@@ -20,10 +21,17 @@ function Applications({apps,me}:{apps:App[],me:Me}){
   const closeApp=()=>{setSelected(undefined);setLink({},{replace:true})}
   const [credential,setCredential]=useState<{key:string,appId:string}>()
   const [q,setQ]=useState('')
+  const volume=useData<{app_volume:{app_id:string,count:number}[]}>('/overview?days=30')
   const edit=!me.demo&&['owner','developer'].includes(me.role)
-  return <><Head title="Applications" icon={Boxes} description="Monitor integrations and manage application credentials.">{edit&&<button className="btn primary" onClick={()=>setSelected(true)}>{t("Register application")}</button>}</Head><section className="panel">
+  return <><Head title="Applications" icon={Boxes} description="Monitor integrations and manage application credentials.">{edit&&<button className="btn primary" onClick={()=>setSelected(true)}>{t("Register application")}</button>}</Head><section className="panel card-panel">
   <div className="toolbar"><input aria-label={t("Search applications")} placeholder={t("Search applications")} value={q} onChange={e=>setQ(e.target.value)}/></div>
-  {apps.length?<Table heads={['Application','Environment','Integration','Telemetry','Events','Last received','Actions']}>{apps.filter(a=>a.name.toLowerCase().includes(q.toLowerCase())).map(a=><tr key={a.id}><td><b>{a.name}</b><small>{a.framework}</small></td><td><Badge value={a.environment}/></td><td><Badge value={a.archived?'archived':a.credential_active?'active':me.demo?'synthetic':'disconnected'}/></td><td><Badge value={a.health}/></td><td>{num(a.count)}</td><td>{time(a.last_seen)}</td><td><button className="btn" onClick={()=>setSelected(a)}>{t("Details")}</button></td></tr>)}</Table>:<Empty text={t("Register an application to start monitoring.")}/>}</section>
+  {apps.length?<ul className="app-cards">{apps.filter(a=>a.name.toLowerCase().includes(q.toLowerCase())).map(a=><li key={a.id} className="app-card">
+    <header><span className="page-icon"><Boxes size={18} aria-hidden="true"/></span><div><h2>{a.name}</h2><small>{a.framework} · {t(pretty(a.environment))}</small></div><Badge value={a.archived?'archived':a.credential_active?'active':me.demo?'synthetic':'disconnected'}/></header>
+    {a.description&&<p>{a.description}</p>}
+    <Spark points={volume.data?.app_volume.filter(row=>row.app_id===a.id).map(row=>row.count)??[]}/>
+    <dl><div><dt>{t('Events')}</dt><dd>{num(a.count)}</dd></div><div><dt>{t('Last received')}</dt><dd>{time(a.last_seen)}</dd></div></dl>
+    <footer><Badge value={a.health}/><button className="btn" aria-label={t('inspect_record',{name:a.name})} onClick={()=>setSelected(a)}>{t('Details')}</button></footer>
+  </li>)}</ul>:<Empty text={t("Register an application to start monitoring.")}/>}</section>
   {selectedApp&&<Modal title={selectedApp===true?t('Register application'):selectedApp.name} close={()=>closeApp()}>
     {selectedApp!==true&&<IntegrationSummary app={selectedApp}/>}
     {edit&&<Action label={selectedApp===true?'Register application':'Save changes'} submit={async f=>{const d=await api<{id:string,credential?:string}>(selectedApp===true?'/applications':'/applications/'+selectedApp.id,selectedApp===true?'POST':'PUT',Object.fromEntries(f));if(d.credential)setCredential({key:d.credential,appId:d.id});closeApp()}}>
@@ -117,18 +125,20 @@ function Events({apps,me}:{apps:App[],me:Me}){
     return ()=>window.clearTimeout(handle)
   },[query.data,page,live])
   function applySaved(raw:Record<string,string|number>){
-    const localTime=(value:string)=>{
+    const local=(value:string)=>{
       const date=new Date(value)
-      return Number.isFinite(date.getTime())?new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16):''
+      return Number.isFinite(date.getTime())?localTime(date):''
     }
     const next={...filters}
     for(const key of Object.keys(next) as (keyof typeof next)[]){
       const value=String(raw[key]??(key==='days'?'7':''))
-      next[key]=(key==='start'||key==='end')&&/(?:Z|[+-]\d{2}:\d{2})$/.test(value)?localTime(value):value
+      next[key]=(key==='start'||key==='end')&&/(?:Z|[+-]\d{2}:\d{2})$/.test(value)?local(value):value
     }
     set(next);setPage(1)
   }
   const change=(k:keyof typeof filters,v:string)=>{set(current=>({...current,[k]:v}));setPage(1)}
+  const localTime=(date:Date)=>new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16)
+  function narrow(from:Date,to:Date){set(current=>({...current,start:localTime(from),end:localTime(new Date(to.getTime()+1000))}));setPage(1)}
   function resetFilters(){
     set(defaultEventFilters);setSubmittedRoute('');setPage(1);setViewId('');setViewName('');setNotice('')
     setParamsFromLink(current=>{
@@ -165,6 +175,7 @@ function Events({apps,me}:{apps:App[],me:Me}){
     {viewId&&<Action label={t("Delete selected view")} submit={async()=>{await api('/event-views/'+viewId,'DELETE');setViewId('');setNotice('View deleted')}}/>}
     {notice&&<small role="status">{t(notice)}</small>}</div>}
     </details>
+    <EventHistogram params={params.toString()} refresh={live&&!connected?15000:false} enabled={canSearch} narrow={narrow}/>
     {timeError?<p className="notice error" id="event-time-error" role="alert">{timeError}</p>
       :waiting||query.isPending?<Skeleton rows={5}/>
       :query.isError?<div className="event-query-error"><Alert text={query.error.message}/><button type="button" className="btn" disabled={query.isFetching} onClick={()=>void query.refetch()}>{t('Retry event search')}</button></div>
@@ -206,10 +217,10 @@ function SelectType({value,change}:{value:string,change:(v:string)=>void}){
   return <select value={value} onChange={e=>change(e.target.value)}><option value="">{t("Any event type")}</option>{['http','authentication','authorization','error','input_warning'].map(v=><option key={v} value={v}>{t(v==='http'?'HTTP':v[0].toUpperCase()+v.slice(1).replace('_',' '))}</option>)}</select>
 }
 function Sources(){
-  const t=useText()
-
   const q=useData<{source:string,events:number,first_seen:string,last_seen:string}[]>('/sources')
-  return <><Head title={t("Source activity")} description={t("Event activity by application-scoped pseudonymous identifier.")}/><section className="panel"><Alert text={q.error?.message}/><Table heads={['Source','Events','First seen','Last seen']}>{q.data?.map(r=><tr key={r.source}><td className="mono">{r.source}</td><td>{r.events}</td><td>{time(r.first_seen)}</td><td>{time(r.last_seen)}</td></tr>)}</Table></section></>
+  const highest=Math.max(1,...q.data?.map(row=>row.events)??[])
+  return <><Head title="Source activity" icon={Fingerprint} description="Event activity by application-scoped pseudonymous identifier."/><section className="panel"><Alert text={q.error?.message}/>
+    {q.isPending?<Skeleton rows={5}/>:<Table heads={['Source','Events','First seen','Last seen']}>{q.data?.map(r=><tr key={r.source}><td className="mono">{r.source}</td><td><span className="share">{num(r.events)}<i style={{width:100*r.events/highest+'%'}}/></span></td><td>{time(r.first_seen)}</td><td>{time(r.last_seen)}</td></tr>)}</Table>}</section></>
 }
 export default function Pages({page,me}:{page:string,me:Me}){
   const t=useText()

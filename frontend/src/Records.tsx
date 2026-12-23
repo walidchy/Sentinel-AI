@@ -1,15 +1,18 @@
 import {currentLanguage,useText} from './i18n'
 import {useState} from 'react'
 import {Link,useSearchParams} from 'react-router-dom'
-import {Bell, Cpu, Database, FileText, FolderOpen, GitCompareArrows, Search, ShieldAlert} from 'lucide-react'
+import {Bell, Cpu, Database, FileText, FolderOpen, GitCompareArrows, ListFilter, Search, ShieldAlert} from 'lucide-react'
 import {api,download,useData} from './api'
 import {Action,Alert,AppSelect,Badge,Empty,Head,Json,Modal,Select,Skeleton,Table,Values,num,obj,pct,pretty,str,time,writable,type App,type Entry,type Event,type Me} from './ui'
+import {Conditions,Measurements} from './Ranges'
+import {AlertLanes,CaseFiles,ModelField,RuleSentence} from './Signals'
 import {ComparisonChart,ModelDetails} from './Studio'
 
 export const titles:Record<string,string>={alerts:'Alerts',incidents:'Incidents',rules:'Detection rules',datasets:'Datasets',models:'Model registry',comparison:'Model comparison',reports:'Reports',jobs:'Background jobs',audit:'Audit log',notifications:'Notifications'}
 const pageAppearance={
   alerts:{icon:ShieldAlert,description:'Review detections, evidence, and analyst assignments.'},
   incidents:{icon:FolderOpen,description:'Track investigations from the first signal to resolution.'},
+  rules:{icon:ListFilter,description:'Named limits that turn telemetry into alerts.'},
   datasets:{icon:Database,description:'Inspect versioned datasets and their provenance.'},
   models:{icon:Cpu,description:'Inspect measured experiments and their dataset provenance.'},
   comparison:{icon:GitCompareArrows,description:'Compare measured results across selected experiments.'},
@@ -72,6 +75,9 @@ function Create({page,apps,done}:{page:string,apps:App[],done:()=>void}){
     {page==='datasets'&&<DatasetInput/>}
   </Action>
 }
+/** Leaves out what a record doesn't hold, such as the threshold of a model alert. */
+const recorded=(values:Record<string,unknown>)=>Object.fromEntries(Object.entries(values).filter(([,value])=>value!==undefined&&value!==null&&value!==''))
+
 function Evidence({id}:{id:string}){
   const t=useText()
   const {data,error}=useData<Event>('/events/'+id)
@@ -164,13 +170,11 @@ function Details({r,kind,apps,me,close}:{r:Entry,kind:string,apps:App[],me:Me,cl
   const d=r.data
   const edit=writable(me)
   if(kind==='models')return <ModelDetails entry={r} me={me} appName={apps.find(a=>a.id===r.app_id)?.name}/>
-  if(kind==='rules')return edit?<RuleForm item={r} apps={apps} done={close}/>:<Values values={d}/>
+  if(kind==='rules')return <><p className="case-context"><RuleSentence rule={d}/></p>{edit?<RuleForm item={r} apps={apps} done={close}/>:<Values values={{severity:pretty(d.severity),'Cooldown (minutes)':d.cooldown_minutes,enabled:t(d.enabled===false?'No':'Yes')}}/>}</>
   if(kind==='alerts')return <><div className="detail-summary"><Badge value={d.severity}/> <Badge value={r.status}/><span>{time(r.created)}</span></div>
-    <p className="case-context">{str(d.explanation??d.recommendation)}</p><Values values={{method:d.method,'Risk score':d.risk,'Observed value':d.observed,threshold:d.threshold,feedback:d.feedback}}/>
-    {Array.isArray(d.conditions)&&<Table heads={['Condition','Observed','Threshold','Matched']}>{d.conditions.map((condition,i)=>{const c=obj(condition);return <tr key={i}><td>{str(c.feature)}</td><td>{str(c.observed)}</td><td>{c.comparison==='lte'?'≤':'≥'} {str(c.threshold)}</td><td>{t(c.matched?'Yes':'No')}</td></tr>})}</Table>}
-    {Array.isArray(d.evidence)&&<><h3>{t('Model observations')}</h3><Table heads={['Feature','Observed','Expected median','Historical interval']}>
-      {d.evidence.map((measurement,i)=>{const e=obj(measurement);return <tr key={i}><td>{t(pretty(e.feature))}</td><td>{num(e.observed)}</td><td>{num(e.expected_median)}</td><td>{num(e.p05)} – {num(e.p95)}</td></tr>})}
-    </Table></>}<h3>{t("Related events")}</h3>{Array.isArray(d.events)&&d.events.slice(0,8).map(id=><Evidence id={str(id)} key={str(id)}/>)}<Timeline data={d.timeline}/>
+    <p className="case-context">{str(d.explanation??d.recommendation)}</p><Values values={recorded({method:t(pretty(d.method)),'Risk score':d.risk,'Observed value':d.observed,threshold:d.threshold,feedback:d.feedback})}/>
+    {Array.isArray(d.conditions)&&<><h3>{t('Rule conditions')}</h3><Conditions conditions={d.conditions}/></>}
+    {Array.isArray(d.evidence)&&d.evidence.length>0&&<><h3>{t('Model observations')}</h3><p className="range-note">{t('The band is the usual range of this application, the mark is what the alert observed.')}</p><Measurements evidence={d.evidence}/></>}<h3>{t("Related events")}</h3>{Array.isArray(d.events)&&d.events.slice(0,8).map(id=><Evidence id={str(id)} key={str(id)}/>)}<Timeline data={d.timeline}/>
     {edit&&<section className="case-action"><h3>{t('Analyst review')}</h3><Action label={t("Save review")} submit={f=>api('/alerts/'+r.id,'PATCH',{status:f.get('status'),assignee:f.get('assignee'),feedback:f.get('feedback')||null,note:f.get('note')})}><label>{t("Status")}<Select name="status" values={['new','acknowledged','investigating','resolved','dismissed','reopened']} current={r.status}/></label><Assignee value={str(d.assignee)}/><label>{t("Feedback")}<Select name="feedback" values={['','confirmed suspicious','benign','false positive','needs investigation','insufficient evidence']}/></label><label>{t("Note")}<textarea name="note"/></label></Action></section>}</>
   if(kind==='incidents')return <>
     <div className="detail-summary"><Badge value={d.severity}/><Badge value={r.status}/><span>{time(r.created)}</span></div>
@@ -191,6 +195,10 @@ function Details({r,kind,apps,me,close}:{r:Entry,kind:string,apps:App[],me:Me,cl
   return <><Json value={d}/>{kind==='jobs'&&edit&&['queued','running'].includes(r.status)&&<Action label={t("Request cancellation")} submit={()=>api('/jobs/'+r.id+'/cancel','POST')}/>}
     {kind==='notifications'&&!me.demo&&r.status==='unread'&&<Action label={t("Mark as read")} submit={()=>api('/notifications/'+r.id+'/read','POST')}/>}
 </>
+}
+
+function Score({value}:{value:unknown}){
+  return <span className="share">{pct(value)}<i style={{width:100*Number(value??0)+'%'}}/></span>
 }
 
 function DatasetCards({datasets,apps,inspect}:{datasets:Entry[],apps:App[],inspect:(id:string)=>void}){
@@ -222,19 +230,25 @@ export default function Records({page,apps,me}:{page:string,apps:App[],me:Me}){
   const detailQuery=useData<Entry>('/records/'+kind+'/'+id,false,Boolean(id))
   const detail=detailQuery.data
   const [checked,setChecked]=useState<string[]>([])
-  const [compare,setCompare]=useState<string[]>([])
+  const [picked,setCompare]=useState<string[]>()
   const models=kind==='models'
+  const raised=useData<Entry[]>('/records/alerts',false,page==='rules')
   const investigation=page==='alerts'||page==='incidents'
   const appearance=pageAppearance[page as keyof typeof pageAppearance]
   const label:Record<string,string>={datasets:'Add dataset',rules:'Create rule',incidents:'Create incident',reports:'Generate report'}
+  const evaluated=page==='comparison'?(q.data||[]).filter(r=>!pipeline||r.data.pipeline===pipeline):[]
+  const compare=picked??evaluated.slice(0,2).map(r=>r.id)
+  const toggle=(id:string)=>setCompare(compare.includes(id)?compare.filter(other=>other!==id):[...compare,id].slice(-4))
   const data=q.data?.filter(r=>r.name.toLowerCase().includes(search.toLowerCase())&&(!pipeline||r.data.pipeline===pipeline))||[]
   return <><Head title={titles[page]} description={appearance?.description} icon={appearance?.icon}>{writable(me)&&label[page]&&<button className="btn primary" onClick={()=>setCreate(true)}>{t(label[page])}</button>}{models&&<Link className="btn" to="/console/studio">{t("ML Studio")}</Link>}</Head>
-    <section className={'panel record-panel'+(page==='datasets'?' dataset-panel':'')}><div className="toolbar record-toolbar"><div className="filter-search"><Search size={15} aria-hidden="true"/><input aria-label={t("Search records")} placeholder={t('Search records')} value={search} onChange={e=>setSearch(e.target.value)}/></div>{models&&<select aria-label={t("Detection pipeline")} onChange={e=>setPipeline(e.target.value)}><option value="">{t("All pipelines")}</option><option value="application">{t("Application behavior")}</option><option value="network">{t("Network benchmark")}</option></select>}</div>
+    {page==='alerts'&&q.data&&<AlertLanes alerts={q.data} apps={apps} inspect={setId}/>}
+    <section className={'panel record-panel'+(['datasets','incidents'].includes(page)?' card-panel':'')}><div className="toolbar record-toolbar"><div className="filter-search"><Search size={15} aria-hidden="true"/><input aria-label={t("Search records")} placeholder={t('Search records')} value={search} onChange={e=>setSearch(e.target.value)}/></div>{models&&<select aria-label={t("Detection pipeline")} onChange={e=>setPipeline(e.target.value)}><option value="">{t("All pipelines")}</option><option value="application">{t("Application behavior")}</option><option value="network">{t("Network benchmark")}</option></select>}</div>
     {page==='alerts'&&writable(me)&&checked.length>0&&<Action label={t('acknowledge_count',{count:checked.length})} submit={async()=>{await api('/alerts/acknowledge','POST',{ids:checked});setChecked([])}}/>}
+    {page==='comparison'&&<ModelField models={evaluated} apps={apps} selected={compare} toggle={toggle}/>}
     {page==='comparison'&&compare.length>0&&<ComparisonChart models={(q.data||[]).filter(r=>compare.includes(r.id))} apps={apps}/>}
-    <Alert text={q.error?.message}/>{q.isPending?<Skeleton rows={5}/>:!data.length?<Empty/>:page==='datasets'?<DatasetCards datasets={data} apps={apps} inspect={setId}/>:<Table heads={models?['Experiment','Pipeline','Status','F1','False-positive rate','Details']:investigation?['Name','Severity','Status','Application','Created','Details']:['Name','Status','Application','Created','Details']}>{data.map(r=>{
+    <Alert text={q.error?.message}/>{q.isPending?<Skeleton rows={5}/>:!data.length?<Empty/>:page==='datasets'?<DatasetCards datasets={data} apps={apps} inspect={setId}/>:page==='incidents'?<CaseFiles incidents={data} apps={apps} inspect={setId}/>:<Table heads={models?['Experiment','Pipeline','Status','F1','False-positive rate','Details']:investigation?['Name','Severity','Status','Application','Created','Details']:page==='rules'?['Name','Raises an alert when','Severity','Alerts','Application','Details']:['Name','Status','Application','Created','Details']}>{data.map(r=>{
       const m=obj(r.data.evaluation)
-      return <tr key={r.id}><td><div className="record-title">{page==='alerts'&&writable(me)&&['new','reopened'].includes(r.status)&&<input type="checkbox" aria-label={t('select_record',{name:r.name})} checked={checked.includes(r.id)} onChange={e=>setChecked(e.target.checked?[...checked,r.id].slice(0,100):checked.filter(id=>id!==r.id))}/>}{page==='comparison'&&<input type="checkbox" aria-label={t('compare_record',{name:r.name})} checked={compare.includes(r.id)} disabled={!compare.includes(r.id)&&compare.length>=4} onChange={e=>setCompare(e.target.checked?[...compare,r.id]:compare.filter(id=>id!==r.id))}/>}<div><button className="text-button" onClick={()=>setId(r.id)}>{r.name}</button>{models&&<small>{apps.find(a=>a.id===r.app_id)?.name||str(r.data.dataset_name)}</small>}</div></div></td>{models?<><td><Badge value={r.data.pipeline}/></td><td><Badge value={r.status}/></td><td>{pct(m.binary_f1??m.f1_macro)}</td><td>{pct(m.false_positive_rate)}</td></>:<>{investigation&&<td><Badge value={r.data.severity||'unclassified'}/></td>}<td><Badge value={r.status}/></td><td>{apps.find(a=>a.id===r.app_id)?.name||t('Workspace')}</td><td>{time(r.created)}</td></>}
+      return <tr key={r.id}><td><div className="record-title">{page==='alerts'&&writable(me)&&['new','reopened'].includes(r.status)&&<input type="checkbox" aria-label={t('select_record',{name:r.name})} checked={checked.includes(r.id)} onChange={e=>setChecked(e.target.checked?[...checked,r.id].slice(0,100):checked.filter(id=>id!==r.id))}/>}{page==='comparison'&&<input type="checkbox" aria-label={t('compare_record',{name:r.name})} checked={compare.includes(r.id)} disabled={!compare.includes(r.id)&&compare.length>=4} onChange={()=>toggle(r.id)}/>}<div><button className="text-button" onClick={()=>setId(r.id)}>{r.name}</button>{models&&<small>{apps.find(a=>a.id===r.app_id)?.name||str(r.data.dataset_name)}</small>}</div></div></td>{models?<><td><Badge value={r.data.pipeline}/></td><td><Badge value={r.status}/></td><td><Score value={m.binary_f1??m.f1_macro}/></td><td>{pct(m.false_positive_rate)}</td></>:page==='rules'?<><td><RuleSentence rule={r.data}/></td><td><Badge value={r.data.severity}/></td><td>{num(raised.data?.filter(alert=>alert.data.rule_id===r.id).length)}</td><td>{apps.find(a=>a.id===r.app_id)?.name||t('Workspace')}</td></>:<>{investigation&&<td><Badge value={r.data.severity||'unclassified'}/></td>}<td><Badge value={r.status}/></td><td>{apps.find(a=>a.id===r.app_id)?.name||t('Workspace')}</td><td>{time(r.created)}</td></>}
       <td><button className="btn" aria-label={t('inspect_record',{name:r.name})} onClick={()=>setId(r.id)}>{t("Inspect")}</button></td></tr>
     })}</Table>}</section>
     {create&&label[page]&&<Modal title={t(label[page])} close={()=>setCreate(false)}><Create page={page} apps={apps} done={()=>setCreate(false)}/></Modal>}
